@@ -1,0 +1,64 @@
+# A reading edition's configuration (docs/CONFIG.md has every key).
+# Paths under paper: and lean: are relative to root:; every other path is relative to this file's directory.
+
+id: mypaper                      # the short name used by the editions command
+title: My Paper Reading Edition
+root: ..                         # the repository holding the paper and the Lean project
+output: out/page                 # the built page (holds absolute local paths: keep it out of version control)
+
+paper:
+  dir: paper                     # the paper's directory
+  tex: main.tex
+  pdf: mypaper.pdf               # optional; with it the page shows typeset crops and PDF links
+  pdf_pin: paper_pdf             # the key of the PDF's pin in edition/statements.json, if pinned
+
+lean:
+  root: lean                     # the Lean project; definition files and proofs are relative to it
+  solution_dir: MyPaper          # where the proved theorems live (for the "proof" links), optional
+
+# data:                          # defaults shown
+#   statements: edition/statements.json
+#   interface: edition/interface.json
+#   hypotheses: edition/hypotheses.json
+#   unformalized: edition/unformalized.json
+#   reading_order: READING_ORDER.md
+#   notes: notes.json            # answers to the reviewers' notes (written by `editions answer`)
+#   abbreviations: {file: Reading/Readable.lean, until: "/-! ## Readable restatements"}
+
+sittings:
+  record_pattern: '\bS\d+\b'                # statement ids on a sitting's "Records:" line
+  also_pattern: '\b(?:INT\d+|H\d+)\b'       # other item ids on its "Also:" line ("UF-*" adds every UF- item)
+
+ledgers:
+  default_reviewer: author       # a handle, not a name
+  dir: ledgers                   # one <handle>.json per reviewer
+
+# check_set:                     # what certifies a release; every other item is a reading aid (docs/CONFIG.md)
+#   headlines: [S12]              # the results the release claims on its own
+#   claimed: []                   # other items presented as results on their own
+#   rests_on: auto                # add the H, INT and UF items they rest on (or none)
+#   closure: lean                 # the definitions: each statement's Lean closure, from closure_file
+#   closure_file: check_set/closure.json
+#   note: Confirmed by the author on <date>.
+
+# sources:                       # cited papers: links at the cited page, locally and on arXiv
+#   cache: ~/.cache/reading-edition-sources     # cached copies stay outside the repository
+#   papers:
+#     arXiv:2102.13339v2: {key: galashin, cache: arxiv-2102.13339/paper_v2.pdf,
+#                          url: https://arxiv.org/pdf/2102.13339v2, short: Galashin}
+
+# figures:                       # the paper's own figures, shown beside the items they illustrate
+#   - {label: fig:architecture, lines: [353, 358], title: The proof architecture, items: [overview, S61]}
+
+page:
+  subtitle_html: The formal statements of <em>My Paper</em>, beside the paper.
+  definitions_label: MyPaper/Defs.lean
+  overview:
+    cards:
+      - {n: "{theorems}", l: frozen theorems}
+      - {n: "{examples}", l: "defining equations, each proved by rfl"}
+      - {n: "{items}", l: "items to check, in {sittings_word} sittings"}
+    sections:
+      - h: What the machine has done
+        p: The Lean kernel checks every proof. What a person judges is whether the frozen statements and their
+           definitions say what the paper says. Item ids in double brackets, like [[S01]], become links.

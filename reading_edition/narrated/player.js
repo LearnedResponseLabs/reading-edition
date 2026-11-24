@@ -1,0 +1,711 @@
+/* Narrated tracks over one statement: boxes on the written and Lean sides, and the live explainer driven by message. */
+(function(){
+'use strict';
+// A phone (Safari on iOS) lets a media element with sound start without a tap only once a tap has started that same
+// element: a new element is refused again. Each item's narration made its own, so after "Go on" the next item's voice was
+// refused. So the narrations in a reading edition's page share one voice element and one piano element
+// (inline() below), and the first tap or key anywhere in the page starts and stops each new element at once, which is
+// what the phone counts; going on to the next item then swaps only their sources. A voice still refused stops the
+// narration at its beat and asks for Play (tapToPlay), whose tap starts it.
+const UNLOCK=new Set(),UNLOCKED=new WeakSet();
+function unlock(){for(const el of [...UNLOCK]){UNLOCK.delete(el);UNLOCKED.add(el);if(!el.paused)continue;const p=el.play();el.pause();
+ if(p&&p.catch)p.catch(e=>{if(e&&e.name==='NotAllowedError')relock(el);});}}   // the pause rejects it as aborted; refused, the next tap tries again
+const relock=el=>{UNLOCKED.delete(el);UNLOCK.add(el);};
+for(const type of ['click','touchend','keydown'])document.addEventListener(type,e=>{if(e.isTrusted&&UNLOCK.size)unlock();},true);
+const toUnlock=el=>{if(!UNLOCKED.has(el))UNLOCK.add(el);};
+// mount(R, P, O): R is the document (a narrated page of its own) or a shadow root that inline() fills inside a reading
+// edition's page (O.host, O.base for relative paths, O.onState in place of messages to the embedding frame).
+function mount(R,P,O){
+const SA=!O.host,$=id=>R.getElementById(id),Q=sel=>R.querySelector(sel);
+const B=SA?document.body:Q('.nr-shell'),V=SA?document.documentElement:B,url=rel=>O.base?new URL(rel,O.base).href:rel;
+let dead=false;const offs=[],obs=[];
+function on(target,type,fn,opt){target.addEventListener(type,fn,opt);offs.push(()=>target.removeEventListener(type,fn,opt));}
+// The edition's version joins the explainer's own query (embed=1&fit=1) as one more parameter. Appended as a second "?",
+// it made fit read "1?v=…", and the explainer showed its full page: its prose, and its sliders under the fold.
+const EXPLAINER=(()=>{const u=new URL(url(P.explainer),location.href);if(!SA)for(const [k,v] of new URLSearchParams(VQ))u.searchParams.set(k,v);
+ u.hash='scene='+P.scene;return SA?url(P.explainer).split(/[?#]/)[0]+u.search+u.hash:u.href;})();  // not #id: a fragment that names an element scrolls the embedding page too
+// Two state models (docs/NARRATED.md, The figure). 'sliders', the general one: a flat state per scene, the page's
+// P.initial, changed by name. 'sitting1' is one figure's own model (n, k, t, the turned column and the angles), kept
+// for the pages written for it; every ONE below belongs to it.
+// A beat may name another scene of the same figure page (drive.scene); P.scenes gives each
+// such scene's initial state and sliders, and the item's own scene is P.scene. A beat's scene holds until another names one.
+const SCENES=Object.assign({},P.scenes||{},{[P.scene]:{initial:P.initial,sliders:P.sliders}});
+const ONE=P.mode==='sitting1',STEPS=Object.fromEntries(Object.entries(SCENES).map(([id,m])=>[id,Object.fromEntries((m.sliders||[]).map(([key,,,,step])=>[key,step]))]));
+const round=(key,v,sc)=>{const s=(STEPS[sc||P.scene]||{})[key];return s==='any'||!s?Math.round(v*1000)/1000:Math.round(v/s)*s;};
+const PAUSE=650,SWEEP_MAX=2400;
+const frame=$('explainer'),audio=$('audio'),boxes=$('boxes');
+if(O.shared){audio.pause();audio.onended=null;}toUnlock(audio);
+let queue=[],at=0,playing=false,token=0,current=null,state=null,lit=null,ready,startOffset=0,clock=null,pausedPos=0;
+const sleep=ms=>new Promise(f=>setTimeout(f,ms)),nextFrame=()=>new Promise(f=>requestAnimationFrame(f));
+
+// Page text.
+if(SA){$('title').textContent=P.title;document.title=P.title+' · narrated';}$('sitting').textContent=P.sitting;
+// A note under a statement is a hover or a click away, not a paragraph, so the statements stay in view: a small ⓘ shows
+// it as its title, and a click opens it
+// in place, for a touch screen.
+function info(after,note,text){note.hidden=true;if(!text)return;note.textContent=text;
+ const b=document.createElement('button');b.type='button';b.className='info';b.textContent='i';b.title=text;b.setAttribute('aria-expanded','false');b.setAttribute('aria-label','Note: '+text);
+ b.addEventListener('click',()=>{note.hidden=!note.hidden;b.setAttribute('aria-expanded',String(!note.hidden));});after.append(' ',b);}
+$('w-tag').textContent=P.written_tag;$('written').innerHTML=P.written;info($('w-tag'),$('w-note'),P.written_note);
+if(P.lean_tag)$('l-tag').textContent=P.lean_tag;
+const leanText=document.createTextNode(P.lean);$('lean').appendChild(leanText);$('l-where').textContent=P.lean_where;{const n=document.createElement('span');n.className='more';$('l-where').append(n);info($('l-where'),n,P.lean_note);$('l-where').append(n);}
+// An item compared row by row (P.rows): the statements on the left move to the next row as the narration plays, while
+// the explainer on the right stays fixed. Each row is a written statement beside
+// its Lean, and a beat names its row. Inside an edition the rows are the edition's own, with their check boxes and
+// links (O.left: {root, row(name)}); on a page of its own the player draws them from P.rows.
+const ROWS=!!P.rows,LEFT=!ROWS?null:O.left||ownRows();
+if(ROWS){B.classList.add('rows');if(!O.left)$('rows').hidden=false;}
+function ownRows(){
+ const root=$('rows'),el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
+ const head=el('div','row-head');head.append(el('span','side','Written'),el('span','side','Lean'));root.append(head);
+ for(const r of P.rows){
+  const row=el('div','row'),w=el('div','r-written'),l=el('div','r-lean'),prose=el('div','r-prose');
+  row.dataset.decls=r.lean.map(d=>d.name).join(' ');prose.innerHTML=r.written;w.append(el('p','r-label',r.label),prose);
+  for(const d of r.lean){const b=el('div','r-block');b.append(el('p','r-where',d.name+' · '+d.where),el('pre','r-code',d.code));l.append(b);}
+  row.append(w,l);root.append(row);
+ }
+ return {root,row(name){const e=[...root.querySelectorAll('.row')].find(x=>x.dataset.decls.split(' ').includes(name));
+  return e?{row:e,written:e.querySelector('.r-prose'),lean:e.querySelector('.r-lean')}:null;}};
+}
+// A beat's words on a row, as in its script: Lean text verbatim in the row's code; written text as its source has it,
+// `code` spans and $…$ mathematics included (a typeset span carries its TeX), with runs of white space as one space.
+function flatten(root,written){
+ let flat='';const at=[];
+ const put=(str,where)=>{for(let i=0;i<str.length;i++){flat+=str[i];at.push(where(i));}};
+ (function walk(n){
+  if(n.nodeType===3){
+   if(!written){put(n.nodeValue,i=>[n,i]);return;}
+   for(let i=0;i<n.nodeValue.length;i++){const c=n.nodeValue[i];
+    if(/\s/.test(c)){if(flat&&!flat.endsWith(' ')){flat+=' ';at.push([n,i]);}}else{flat+=c;at.push([n,i]);}}
+   return;
+  }
+  if(n.nodeType!==1)return;
+  if(written&&n.dataset&&n.dataset.tex!=null){put('$'+n.dataset.tex+'$',()=>[n]);return;}
+  if(written&&n.tagName==='CODE'){put('`'+n.textContent+'`',()=>[n]);return;}
+  if(!written&&n.tagName==='PRE'&&flat)put('\n\n',()=>null);
+  if(written&&n.tagName==='P'&&flat&&!flat.endsWith(' ')){flat+=' ';at.push(null);}
+  for(const c of n.childNodes)walk(c);
+ })(root);
+ return {flat,at};
+}
+function spanRects(root,[needle,occ],written){
+ if(!root)return [];const {flat,at}=flatten(root,written);if(written)needle=needle.replace(/\s+/g,' ');
+ let i=-1;for(let k=0;k<=(occ||0);k++){i=flat.indexOf(needle,i+1);if(i<0)return [];}
+ const out=[],els=new Set();let range=null,last=null;
+ const close=()=>{if(range){out.push(...rectsOf(range));range=null;}};
+ for(let j=i;j<i+needle.length;j++){const a=at[j];if(!a)continue;
+  if(a.length===1){close();if(!els.has(a[0])){els.add(a[0]);out.push(...elRects(a[0]));}continue;}
+  if(range&&last===a[0])range.setEnd(a[0],a[1]+1);else{close();range=document.createRange();range.setStart(a[0],a[1]);range.setEnd(a[0],a[1]+1);}
+  last=a[0];
+ }
+ close();return mergeLines(out.filter(r=>r.width>1&&r.height>1));
+}
+// Compare boxes come in pairs, so the boxes on the two sides correspond: written[i] beside
+// lean[i], one colour and number per pair; a written entry repeated pairs it with a second Lean span. A span with no
+// counterpart (beat.alone) gets a dashed box of its own.
+// A span repeated on either side joins its pairs into one group: one colour, one number (several written clauses
+// beside one Lean span, or one clause beside several Lean spans).
+function pairOf(beat,i){
+ const w=beat.written,l=beat.lean;if(!beat.pairs||w.length!==l.length)return 0;
+ if(!beat.groups){const up=w.map((_,j)=>j),find=j=>up[j]===j?j:(up[j]=find(up[j]));
+  for(const side of [w,l])side.forEach((x,j)=>{const f=side.findIndex(y=>JSON.stringify(y)===JSON.stringify(x));up[find(j)]=find(f);});
+  const roots=[...new Set(w.map((_,j)=>find(j)))].sort((a,b)=>a-b);beat.groups=w.map((_,j)=>roots.indexOf(find(j)));}
+ return beat.groups[i];
+}
+const tag=(rs,pair,alone,side)=>rs.map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height,pair,alone,side}));
+function rowRects(beat){
+ const r=LEFT.row(beat.row);if(!r)return [];const a=beat.alone||{};
+ return [...beat.lean.flatMap((s,i)=>tag(spanRects(r.lean,s,false),pairOf(beat,i),false,'l')),...beat.written.flatMap((s,i)=>tag(spanRects(r.written,s,true),pairOf(beat,i),false,'w')),
+  ...(a.lean||[]).flatMap(s=>tag(spanRects(r.lean,s,false),0,true)),...(a.written||[]).flatMap(s=>tag(spanRects(r.written,s,true),0,true))];
+}
+
+// The explainer and its drive messages. Replies are matched by id and must come from the frame itself.
+let nextId=1;const waiting=new Map();
+on(window,'message',e=>{
+ if(e.source!==frame.contentWindow||!e.data)return;
+ // The reader moved one of the figure's sliders: the lit box follows its element, or goes if the element is gone.
+ if(e.data.kind==='cp-changed'){clearTimeout(relightTimer);relightTimer=setTimeout(()=>relight(true),60);return;}
+ if(e.data.kind!=='cp-state')return;
+ const w=waiting.get(e.data.id);if(w){waiting.delete(e.data.id);w(e.data);}
+});
+function drive(msg){
+ return ready.then(()=>new Promise((resolve,reject)=>{
+  const id=nextId++,t=setTimeout(()=>{waiting.delete(id);reject(Error('The explainer did not answer.'));},3000);
+  waiting.set(id,r=>{clearTimeout(t);r.error?reject(Error(r.error)):resolve(r);});
+  frame.contentWindow.postMessage(Object.assign({kind:'cp-drive',id},msg,{scene:msg.scene||P.scene}),'*');
+ }));
+}
+ready=new Promise(resolve=>{frame.addEventListener('load',()=>resolve(),{once:true});frame.src=EXPLAINER;});
+
+// Tracks and the queue. Each beat carries the explainer's whole state, carried forward from its track's start, so a
+// beat reached by skipping shows what its narration describes.
+const regular=n=>Array.from({length:n},(_,j)=>j/n);
+function apply(st,set,sc){
+ if(!ONE){st=Object.assign({},set.initial?SCENES[sc||P.scene].initial:st);for(const [k,v] of Object.entries(set))if(k!=='initial')st[k]=v;return st;}
+ st=Object.assign({},st,{angles:st.angles.slice()});
+ if('n' in set){st.n=set.n;st.angles=regular(set.n);st.k=Math.min(st.k,set.n);st.selected=Math.min(st.selected,set.n);}
+ if('k' in set)st.k=set.k;if('t' in set)st.t=set.t;if('selected' in set)st.selected=set.selected;
+ if('angles' in set)st.angles=set.angles.slice();if(set.regular)st.angles=regular(st.n);
+ return st;
+}
+const all=P.tracks.flatMap((t,ti)=>{
+ let sc=P.scene;const sts={};
+ return t.beats.map((b,bi)=>{
+  const d=b.drive||{};if(!ONE&&d.scene)sc=d.scene;
+  let st=sts[sc]||(ONE?{n:4,k:2,t:0,selected:2,angles:regular(4)}:Object.assign({},SCENES[sc].initial));
+  st=apply(st,d.set||{},sc);const q={t,ti,b,bi,state:st,scene:sc};
+  if(d.sweep)st=apply(st,ONE&&d.sweep.key==='angle'?{angles:st.angles.map((a,j)=>j===d.sweep.column-1?d.sweep.to:a)}:{[d.sweep.key]:d.sweep.to},sc);
+  sts[sc]=st;return q;
+ });
+});
+const trackButtons=[];
+function addButton(label,goal,onclick){const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed','false');b.textContent=label;b.title=goal;b.addEventListener('click',onclick);$('tracks').appendChild(b);trackButtons.push(b);return b;}
+P.tracks.forEach((t,ti)=>addButton(t.label,t.goal,()=>start(all.filter(q=>q.ti===ti),trackButtons[ti])));
+addButton('Autoplay',P.tracks.length===3?'All three tracks in order.':P.tracks.length===1?'The one track.':'Both tracks in order.',()=>start(all,trackButtons[P.tracks.length]));
+function start(list,button){
+ trackButtons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+ token++;audio.pause();queue=list;at=0;startOffset=0;timeline();playing=true;run();
+}
+
+// The seek bar: the queue laid end to end, each beat its voiced length plus the pause after it. A tick marks each claim
+// and a taller one each track's start. Seeking lands inside a beat: its state is set and the voice starts part way.
+let line=[],total=0;
+const beatLength=q=>q.b.seconds+PAUSE/1000;
+function timeline(){
+ let t=0;line=queue.map(q=>{const s=t;t+=beatLength(q);return s;});total=t;
+ const host=$('seek-ticks');host.textContent='';
+ queue.forEach((q,i)=>{if(!i)return;const d=document.createElement('div');d.className='seek-tick'+(q.bi===0?' track':'');d.style.left=(100*line[i]/total)+'%';host.appendChild(d);});
+ $('seek').setAttribute('aria-valuemax',String(Math.round(total)));
+}
+function position(){
+ const i=queue.indexOf(current);if(i<0)return pausedPos;
+ if(!playing||!clock||clock.q!==current)return pausedPos;
+ const e=current.b.audio&&!audio.paused&&audio.src===new URL(url(current.b.audio),location.href).href?audio.currentTime:(performance.now()-clock.t0)/1000;
+ return line[i]+Math.min(beatLength(current),Math.max(0,e));
+}
+const mmss=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function seekTo(T){
+ T=Math.max(0,Math.min(total-0.01,T));let i=line.length-1;while(i>0&&line[i]>T)i--;
+ const off=Math.min(Math.max(0,T-line[i]),Math.max(0,queue[i].b.seconds-0.05));
+ pausedPos=line[i]+off;at=i;
+ if(playing){token++;audio.pause();startOffset=off;run();}else{startOffset=off;show(queue[i],{hold:false});}
+}
+const seek=$('seek');
+function seekAt(e){const r=seek.getBoundingClientRect();seekTo(total*Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));}
+seek.addEventListener('pointerdown',e=>{seek.setPointerCapture(e.pointerId);seekAt(e);});
+seek.addEventListener('pointerup',e=>{if(seek.hasPointerCapture(e.pointerId))seek.releasePointerCapture(e.pointerId);});
+seek.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();seekTo(position()+(e.key==='ArrowRight'?5:-5));}});
+
+// Music (P.music): one of the page's pieces, chosen at random on each visit, under the voice and quieter while it
+// speaks. Every piece outlasts the autoplay, and its place follows
+// the autoplay's time line, so a track or a seek starts the piece where that beat sits in the whole.
+const music=O.music||new Audio(),allStart=new Map(),UP=1,DUCK=P.music?10**(P.music.duck_db/20):1;  // the pieces are rendered at their playing loudness; P.music.duck_db lowers them under the voice
+const piece=P.music?P.music.pieces[Math.floor(Math.random()*P.music.pieces.length)]:null;
+{let t=0;for(const q of all){allStart.set(q,t);t+=beatLength(q);}}
+music.pause();toUnlock(music);
+if(piece){music.src=url(piece.audio);music.preload='auto';music.volume=UP;$('credit').textContent=P.music.credit||'';if(P.music.label&&$('music-label'))$('music-label').textContent=P.music.label;$('credit').title='Piece '+piece.n+' of '+P.music.pieces.length;}else $('music-option').hidden=true;
+// The voice's credit (P.voice.credit) beside the music's, so a page names the software that made its sound.
+// Each credit is its own piece, side by side, so a phone puts them on two lines and never breaks inside one.
+// A page with no voiced beat has no Voice option.
+const VOICED=all.some(q=>q.b.audio);if(!VOICED)$('voice').closest('label').hidden=true;
+if(VOICED&&P.voice&&P.voice.credit){const c=$('credit'),parts=[c.textContent,P.voice.credit].filter(Boolean);
+ c.replaceChildren(...parts.map(s=>{const e=document.createElement('span');e.className='cr';e.textContent=s;return e;}));}
+function musicFollow(q,offset){
+ if(!P.music||!$('music').checked||!playing){music.pause();return;}
+ const T=(allStart.get(q)??0)+offset;
+ if(Math.abs(music.currentTime-T)>1.5&&T<piece.seconds)music.currentTime=T;
+ if(music.paused&&T<piece.seconds)music.play().catch(()=>{});
+}
+$('voice').addEventListener('change',()=>{audio.muted=!$('voice').checked;});
+$('music').addEventListener('change',()=>{if(!$('music').checked)music.pause();else if(current&&playing)musicFollow(current,position()-line[queue.indexOf(current)]);});
+(function tick(){
+ if(dead)return;const p=position();
+ $('seek-fill').style.width=(total?100*p/total:0)+'%';$('seek-knob').style.left=(total?100*p/total:0)+'%';
+ $('time').textContent=mmss(p)+' / '+mmss(total);seek.setAttribute('aria-valuenow',String(Math.round(p)));seek.setAttribute('aria-valuetext',mmss(p));
+ const target=!audio.paused&&!audio.muted?DUCK:UP;music.volume+=(target-music.volume)*.08;
+ requestAnimationFrame(tick);
+})();
+
+// Boxes: teal on the statements, amber on the figure. Positions are document coordinates, so scrolling keeps them.
+function rectsOf(range){return [...range.getClientRects()].filter(r=>r.width>1&&r.height>1);}
+// An element's rectangles with its tall parts: an inline span's own rectangles are one text line high, so a fraction,
+// script, root or accent inside it (a vlist table) or a whole formula (.base) would stand out of its box (a box on a
+// quotient cut through the fraction). Its glyphs' text boxes are added too, so a
+// large operator, a big delimiter or an accent's glyph stays inside; the hidden MathML copy is skipped.
+function elRects(el){
+ const out=[...el.getClientRects(),...[...el.querySelectorAll('.katex-html .base, .vlist-t, svg')].map(k=>k.getBoundingClientRect())];
+ const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement&&n.parentElement.closest('.katex-mathml')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}),r=document.createRange();
+ for(let n=w.nextNode();n;n=w.nextNode())if(n.data.trim()){r.selectNodeContents(n);out.push(...r.getClientRects());}
+ return out;
+}
+// Rectangles that overlap vertically are one line; a tall fraction joins the line it sits on.
+function mergeLines(rs){
+ const lines=[],over=(a,b)=>Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>0.4*Math.min(a.bottom-a.top,b.bottom-b.top);
+ for(const r of rs){const l=lines.find(x=>over(x,r));
+  if(l){l.left=Math.min(l.left,r.left);l.right=Math.max(l.right,r.right);l.top=Math.min(l.top,r.top);l.bottom=Math.max(l.bottom,r.bottom);}
+  else lines.push({left:r.left,right:r.right,top:r.top,bottom:r.bottom});}
+ return lines;
+}
+function statementRects(beat){
+ if(ROWS)return rowRects(beat);
+ const out=[],a=beat.alone||{};
+ const lean=([x,y],pair,alone)=>{const r=document.createRange();r.setStart(leanText,x);r.setEnd(leanText,y);out.push(...tag(mergeLines(rectsOf(r)),pair,alone,'l'));};
+ const written=(k,pair,alone)=>{
+  const els=[...R.querySelectorAll('#written .wseg[data-k="'+k+'"], #written .wk-'+k)];
+  for(const el of els)out.push(...tag(mergeLines(elRects(el).filter(r=>r.width>1&&r.height>1)),pair,alone,'w'));
+ };
+ beat.lean.forEach((s,i)=>lean(s,pairOf(beat,i)));beat.written.forEach((k,i)=>written(k,pairOf(beat,i)));
+ (a.lean||[]).forEach(s=>lean(s,0,true));(a.written||[]).forEach(k=>written(k,0,true));
+ if(beat.defs.length)for(const el of R.querySelectorAll('#defs .def'))out.push(el.getBoundingClientRect());
+ return out;
+}
+function figureRect(){
+ if(!lit)return null;const f=frame.getBoundingClientRect(),x=f.left+frame.clientLeft+lit.x,y=f.top+frame.clientTop+lit.y;
+ const left=Math.max(f.left,x),top=Math.max(f.top,y),right=Math.min(f.right,x+lit.width),bottom=Math.min(f.bottom,y+lit.height);
+ return right>=left&&bottom>=top?{left,top,right,bottom}:null;
+}
+// On a narrow screen the caption, and a popped-out figure, cover the bottom of the page: statement boxes stop above them.
+// Inside an edition on a wide screen the caption bar is at the window's foot while something plays.
+const capH=()=>SA||narrow()?0:Q('.nr-caption').offsetHeight;
+function visibleBottom(){
+ if(!narrow())return SA?Infinity:innerHeight-capH()-4;
+ return B.classList.contains('pop')&&narrow()?$('explainer').getBoundingClientRect().top-4:Q('.foot').getBoundingClientRect().top-4;
+}
+// The figure's box is drawn inside the figure, so it moves with it when the figure is pinned and the page scrolls.
+const figBox=document.createElement('div');figBox.className='box fig';figBox.style.opacity='0';Q('.figure').appendChild(figBox);
+function paintFigure(pad){
+ if(!lit){figBox.style.opacity='0';return;}
+ const x0=frame.offsetLeft+frame.clientLeft,y0=frame.offsetTop+frame.clientTop;
+ const left=Math.max(x0,x0+lit.x),top=Math.max(y0,y0+lit.y),right=Math.min(x0+frame.clientWidth,x0+lit.x+lit.width),bottom=Math.min(y0+frame.clientHeight,y0+lit.y+lit.height);
+ // a flat shape (a horizontal or vertical arrow) has a zero side; the padding still frames it
+ if(right<left||bottom<top){figBox.style.opacity='0';return;}
+ figBox.style.opacity='1';figBox.style.left=(left-pad)+'px';figBox.style.top=(top-pad)+'px';
+ figBox.style.width=(right-left+2*pad)+'px';figBox.style.height=(bottom-top+2*pad)+'px';
+}
+// Inside an edition on a wide screen the explainer is as tall as its drawing, its values and its sliders need, and no
+// taller than the window leaves beside the controls under it, rather than a fixed, overlong box. Within an
+// item it only grows, so a beat that redraws does not make the column jump.
+let fitH=0;
+function fitFigure(){
+ if(SA)return;if(narrow()){fitH=0;V.style.removeProperty('--fith');return;}
+ let d;try{d=frame.contentDocument;}catch(e){return;}
+ const sec=d&&d.querySelector('#episodes>section:not([hidden])'),svg=sec&&sec.querySelector('.cp-picture>svg'),m=sec&&sec.querySelector('.cp-metrics'),c=sec&&sec.querySelector('.cp-controls');
+ if(!svg||!m||!c)return;
+ const vb=(svg.getAttribute('viewBox')||'').split(/[ ,]+/).map(Number);if(!(vb[2]>0&&vb[3]>0))return;
+ const kids=[...c.children].filter(k=>k.offsetParent),ct=kids.length?Math.max(...kids.map(k=>k.getBoundingClientRect().bottom))-c.getBoundingClientRect().top:0;
+ // The sliders beside the drawing (a wide frame) or under its values (a narrow one, where the drawing gives way to them).
+ const under=c.getBoundingClientRect().top>=m.getBoundingClientRect().bottom-1,svgH=svg.clientWidth*vb[3]/vb[2];
+ const need=Math.ceil((under?svgH+8+m.offsetHeight+4+ct:Math.max(svgH+8+m.offsetHeight,ct))+8+2+4);
+ fitH=Math.max(fitH,need);
+ const room=innerHeight-16-Q('.foot').offsetHeight-8-capH(),h=Math.max(240,Math.min(fitH,room));
+ if(V.style.getPropertyValue('--fith')!==h+'px')V.style.setProperty('--fith',h+'px');
+}
+function paint(){
+ if(!current)return;
+ fitFigure();
+ if(!SA&&B.classList.contains('pop'))V.style.setProperty('--popb',Math.max(6,innerHeight-Q('.foot').getBoundingClientRect().top+6)+'px');
+ // A figure popped out inside an edition goes back in when its section leaves the screen.
+ if(!SA&&B.classList.contains('pop')){const s=B.getBoundingClientRect();if(s.bottom<80||s.top>innerHeight-80){setPop(false);popChoice=null;}}
+ // Boxes sit in document coordinates on a page of its own, and in the shell's inside an edition.
+ const pad=3,o=SA?{left:-window.scrollX,top:-window.scrollY}:B.getBoundingClientRect(),sx=-o.left,sy=-o.top,limit=visibleBottom();paintFigure(pad);
+ const rs=statementRects(current.b).filter(r=>r.top+4<limit).map(r=>({r:{left:r.left,top:r.top,right:r.right,bottom:Math.min(r.bottom,limit-pad)},fig:false,pair:r.pair||0,alone:!!r.alone,side:r.side}));
+ // numbers only when a beat has two pairs or more, so a single pair reads as before
+ const many=new Set(rs.filter(x=>!x.alone).map(x=>x.pair)).size>1;
+ // one number per pair on each side, on its first box (a wrapped or repeated span keeps one badge)
+ const badged=new Set();for(const x of rs)if(!x.alone&&!badged.has(x.pair+x.side)){badged.add(x.pair+x.side);x.badge=true;}
+ while(boxes.children.length<rs.length){const d=document.createElement('div');d.className='box';boxes.appendChild(d);}
+ [...boxes.children].forEach((d,i)=>{
+  const it=rs[i];if(!it){d.style.opacity='0';return;}
+  d.className='box'+(it.fig?' fig':'')+(it.alone?' alone':' p'+(it.pair%4));d.style.opacity='1';
+  if(many&&it.badge)d.dataset.n=it.pair+1;else delete d.dataset.n;
+  d.style.left=(it.r.left+sx-pad)+'px';d.style.top=(it.r.top+sy-pad)+'px';
+  d.style.width=(it.r.right-it.r.left+2*pad)+'px';d.style.height=(it.r.bottom-it.r.top+2*pad)+'px';
+ });
+}
+// A long statement on a page of its own: at desktop the page does not scroll, so a Lean text too long for its pane is
+// set smaller, half a pixel at a time down to 11 px, until the pane holds it (a statement of 1,620 characters needs
+// 34 lines of 50 where the compare pane holds 26). It is fitted once per track and on resize, so the size does not
+// change from beat to beat. Inside an edition, and on a phone, the pane grows with its text instead.
+let fitTrack=null;
+function fitLean(){
+ const pre=$('lean'),pane=Q('.lean-panel');if(!pre||!pane)return;
+ pre.style.removeProperty('font-size');
+ if(!SA||narrow()||!pane.getClientRects().length)return;
+ let fs=parseFloat(getComputedStyle(pre).fontSize);
+ while(pane.scrollHeight>pane.clientHeight+1&&fs>11){fs=Math.max(11,fs-0.5);pre.style.fontSize=fs+'px';}
+}
+on(window,'resize',()=>{fitH=0;fitTrack=null;if(current){fitTrack=current.t.id;fitLean();}footHeight();paint();});on(document,'scroll',paint,true);
+// When the figure changes size (resized by hand, popped out, a phone's toolbar), the explainer redraws to fit, so the
+// lit element is asked for again.
+let relightTimer=null;
+function relight(changed){
+ const q=current,L=q&&(q.b.drive||{}).light;if(!L||(!lit&&!changed))return;
+ drive({scene:q.scene,set:{},light:L}).then(r=>{if(current===q){lit=r.lit||null;paint();}}).catch(()=>{if(current===q){lit=null;paint();}});
+}
+function observe(el,fn){if(!window.ResizeObserver)return;const o=new ResizeObserver(fn);o.observe(el);obs.push(o);}
+observe(frame,()=>{clearTimeout(relightTimer);paint();relightTimer=setTimeout(relight,150);});
+observe(Q('.foot'),()=>{footHeight();paint();});if(!SA){observe(Q('.nr-left'),paint);if(O.left)observe(O.left.root,paint);observe(B,()=>{placeCaption();paint();});observe(Q('.nr-caption'),paint);queueMicrotask(placeCaption);}   // once narrow() is defined below
+// On a phone the caption is the controls' first line; on a wide screen it is the bar under the stage.
+function placeCaption(){const n=narrow(),c=$('caption');B.classList.toggle('narrow',n);
+ if(n&&c.parentNode!==Q('.foot'))Q('.foot').prepend(c);else if(!n&&c.parentNode!==Q('.nr-caption'))Q('.nr-caption').append(c);}
+
+// Narrow screens: the explainer can be popped out, pinned above the caption, so a box on a statement and the figure
+// are on screen together. Beats that move or light the figure pop it out unless the viewer has chosen.
+// Inside an edition the section's own width decides, since the edition's index takes part of the window.
+const wide=matchMedia('(max-width:1000px)'),narrow=()=>SA?wide.matches:B.clientWidth<760;let popChoice=null;
+// Not on a touch screen: on a phone the popped-out figure takes too much of the screen, and the reader scrolls between
+// the statements and the figure instead. A narrow desktop window keeps it. The button is hidden there (inline.css, player.css), and no beat pops the figure out.
+const TOUCH=matchMedia('(hover:none) and (pointer:coarse)');
+// A variant's page has the compare track alone, which then drives the figure as the math track would.
+const HAS_MATH=P.tracks.some(t=>t.id==='math');
+// The introduction is not shown; each track's button says what it does as its title, and a variant says
+// which item explains its notation there.
+if(!HAS_MATH&&P.base)trackButtons[0].title+=' This item is a variant of '+P.base+'; its notation is explained with '+P.base+'.';
+function footHeight(){V.style.setProperty('--foot',Q('.foot').offsetHeight+'px');}
+function setPop(on){on=on&&!TOUCH.matches;B.classList.toggle('pop',on);$('popout').setAttribute('aria-pressed',String(on));$('popout').textContent=on?'Close figure':'Pop out figure';footHeight();}
+// The pinned figure's height is the viewer's: drag its grip (or use the arrow keys on it). It is kept for the next visit.
+const FIGH='lecture-figure-height';
+function setFigure(h,save){
+ const max=Math.max(160,innerHeight-Q('.foot').offsetHeight-90);h=Math.round(Math.max(140,Math.min(max,h)));
+ V.style.setProperty('--figh',h+'px');if(save)try{localStorage.setItem(FIGH,String(h));}catch(e){}
+}
+try{const h=parseFloat(localStorage.getItem(FIGH));if(h>0)setFigure(h,false);}catch(e){}
+if($('grip')){const grip=$('grip');let drag=null;
+ grip.addEventListener('pointerdown',e=>{drag={y:e.clientY,h:Q('.figure').offsetHeight};grip.setPointerCapture(e.pointerId);e.preventDefault();});
+ grip.addEventListener('pointermove',e=>{if(drag)setFigure(drag.h+drag.y-e.clientY,false);});
+ const end=()=>{if(drag){drag=null;setFigure(Q('.figure').offsetHeight,true);}};
+ grip.addEventListener('pointerup',end);grip.addEventListener('pointercancel',end);
+ grip.addEventListener('keydown',e=>{const d=e.key==='ArrowUp'?32:e.key==='ArrowDown'?-32:0;if(d){e.preventDefault();setFigure(Q('.figure').offsetHeight+d,true);}});}
+$('popout').addEventListener('click',()=>{popChoice=!B.classList.contains('pop');setPop(popChoice);paint();});
+// The figure pops out by itself in the math track, where it is the subject; elsewhere the viewer's button decides. The
+// page scrolls to the side the track is about: the written statement in math, the Lean and its definitions in Lean,
+// both in compare (the written side first when both do not fit).
+// A row-by-row item: the left column follows the narration. The track shows its own column only (math the written, lean
+// the Lean), the beat's row is marked, and when the beat moves to another row, or its boxes are out of sight, the row
+// scrolls to the top of the window (its boxes to the middle when the row is taller than the window).
+let onRow=null;
+function rowView(q,look){
+ LEFT.root.dataset.track=q.t.id;const r=LEFT.row(q.b.row);
+ if(onRow&&(!r||onRow!==r.row))onRow.classList.remove('nr-on');
+ if(!r)return;r.row.classList.add('nr-on');const moved=onRow!==r.row;onRow=r.row;
+ if(!look)return;
+ if(!SA){const s=B.getBoundingClientRect();if(s.bottom<0||s.top>innerHeight)return;}
+ if(narrow())setPop(popChoice!==null?popChoice:q.t.id==='math'||!HAS_MATH);
+ const room=Math.min(innerHeight,visibleBottom()),rr=r.row.getBoundingClientRect(),bx=statementRects(q.b);
+ const seen=bx.length?bx.every(b=>b.top>=8&&b.bottom<=room):rr.top>=8&&rr.bottom<=room;
+ if(!moved&&seen)return;
+ // On a page of its own on a wide screen the rows scroll inside their panel; elsewhere the window scrolls.
+ const box=$('rows'),inner=SA&&!O.left&&box.scrollHeight>box.clientHeight+2&&/auto|scroll/.test(getComputedStyle(box).overflowY);
+ const top=inner?box.getBoundingClientRect().top:0;let dy=rr.height<=room-top-24||!bx.length?rr.top-top-12:bx[0].top-top-Math.max(12,(room-top)/3);
+ // Inside an edition the explainer stays fixed only while the section reaches below it, so the last rows stop short.
+ if(!SA&&!narrow()){const f=Q('.nr-right');if(f)dy=Math.min(dy,Math.max(0,B.getBoundingClientRect().bottom-(8+f.offsetHeight)-8));}
+ (inner?box:window).scrollBy({top:dy,behavior:'smooth'});
+}
+function bringIntoView(q,look=true){
+ if(ROWS)return rowView(q,look);
+ if(!narrow()){if(!SA&&playing)keepInView(q);return;}
+ if(!SA&&!playing)return;   // inside an edition the page moves, and the figure pops out, only while it plays
+ setPop(popChoice!==null?popChoice:q.t.id==='math'||!HAS_MATH);
+ const side=q.t.id==='lean'?{written:[],lean:q.b.lean,defs:q.b.defs}:q.t.id==='math'?{written:q.b.written,lean:[],defs:[]}:q.b;
+ let r=statementRects(side);if(!r.length)return;
+ const top=Math.min(...r.map(x=>x.top)),bottom=Math.max(...r.map(x=>x.bottom));
+ const room=innerHeight-(B.classList.contains('pop')?$('explainer').getBoundingClientRect().height+12:0)-Q('.foot').offsetHeight;
+ if(bottom-top>room-16&&q.t.id==='compare'){r=statementRects({written:q.b.written,lean:[],defs:[]});if(!r.length)r=statementRects(side);}
+ const t2=Math.min(...r.map(x=>x.top)),b2=Math.max(...r.map(x=>x.bottom));
+ if(t2<8||b2>room)window.scrollBy(0,t2-Math.max(8,(room-(b2-t2))/2));
+}
+// Inside an edition, starting to play shows the whole right column, the explainer and the controls under it.
+let revealed=0;
+function reveal(){
+ if(narrow())return;const r=Q('.nr-right').getBoundingClientRect(),d=Math.min(r.bottom-(innerHeight-8-capH()),r.top-8);
+ if(d>2){revealed=performance.now();window.scrollBy({top:d,behavior:'smooth'});}
+}
+// Inside an edition on a wide screen the figure stays put while the statements scroll beside it: a playing beat whose
+// boxes are out of sight scrolls them into the window, if the section is on screen.
+// It scrolls as little as it can, and not while the start of play is still scrolling the explainer into view.
+function keepInView(q){
+ if(performance.now()-revealed<1500)return;
+ const r=statementRects(q.b);if(!r.length)return;const s=B.getBoundingClientRect(),room=innerHeight-capH();
+ if(s.bottom<0||s.top>innerHeight)return;
+ const top=Math.min(...r.map(x=>x.top)),bottom=Math.max(...r.map(x=>x.bottom));
+ let d=bottom>room-8?bottom-(room-8):0;if(top-d<8)d=top-8;
+ if(Math.abs(d)>2)window.scrollBy({top:d,behavior:'smooth'});
+}
+
+function definitions(names){
+ const host=$('defs');host.textContent='';
+ for(const n of names){const d=P.defs[n];
+  const w=document.createElement('p');w.className='def-where';w.textContent=n+' · '+d.file+', line '+d.line;
+  const pre=document.createElement('pre');pre.className='def';pre.textContent=d.text;host.append(w,pre);}
+}
+
+// The explainer's part of a beat: a state, an optional sweep of t or one column's angle, and what to light.
+async function driveBeat(q,mine){
+ const drv=q.b.drive||{},{n,k,t,selected,angles}=q.state,seconds=q.b.seconds;
+ let r=await drive({scene:q.scene,set:ONE?{n,k,t,selected,angles}:Object.assign({},q.state),light:drv.sweep?null:drv.light||null});
+ if(!ONE){const off=Object.keys(q.state).filter(k=>Math.abs(r.state[k]-q.state[k])>1e-9);if(off.length)throw Error('the explainer did not take '+off.join(', ')+' as asked');}
+ if(drv.sweep){
+  const s=drv.sweep,span=Math.min(SWEEP_MAX,seconds*500),t0=performance.now();
+  for(;;){
+   if(mine!==token)return r;
+   const u=Math.min(1,(performance.now()-t0)/span),v=s.from+(s.to-s.from)*(u<.5?2*u*u:1-2*(1-u)*(1-u));
+   // t moves in the explainer's steps of 0.01; an angle in steps of 0.001, so its printed value stays short.
+   const step=!ONE?{[s.key]:round(s.key,v,q.scene)}:s.key==='angle'?{angles:r.state.angles.map((a,j)=>j===s.column-1?Math.round(v*1000)/1000:a)}:{[s.key]:Math.round(v*100)/100};
+   r=await drive({scene:q.scene,set:step,light:drv.light||null});lit=r.lit;paint();
+   if(u>=1)break;await new Promise(f=>requestAnimationFrame(f));
+  }
+ }
+ return r;
+}
+// A wiggle: during the voice, t or the turned column's angle goes out to a value and back, so the sliders move while
+// the narration runs. It ends on the state it started from, so nothing the beat states changes.
+async function wiggle(q,mine,{delay,span}={}){
+ const w=q.b.wiggle;if(!w||!state)return null;
+ const base=state,col=base.selected-1,from=!ONE?base[w.key]:w.key==='angle'?base.angles[col]:base.t,light=(q.b.drive||{}).light||null;
+ delay=delay??Math.min(1500,q.b.seconds*250);span=span??Math.min(3600,q.b.seconds*600);
+ await sleep(delay);if(mine!==token)return null;
+ let moved=0;const t0=performance.now();
+ try{
+  for(;;){
+   if(mine!==token)return null;
+   const u=Math.min(1,(performance.now()-t0)/span),v=from+(w.to-from)*Math.sin(Math.PI*u)**2;
+   const set=!ONE?{[w.key]:round(w.key,v,q.scene)}:w.key==='angle'?{angles:base.angles.map((a,j)=>j===col?Math.round(v*1000)/1000:a)}:{t:Math.round(v*100)/100};
+   const r=await drive({scene:q.scene,set,light});lit=r.lit;paint();
+   moved=Math.max(moved,Math.abs((!ONE?r.state[w.key]:w.key==='angle'?r.state.angles[col]:r.state.t)-from));
+   if(u>=1)break;await nextFrame();
+  }
+  const r=await drive({scene:q.scene,set:ONE?{t:base.t,angles:base.angles}:{[w.key]:from},light});lit=r.lit;state=r.state;paint();
+  return {moved,state:r.state,error:''};
+ }catch(err){return {moved,state:null,error:err.message};}
+}
+// A beat may state what it expects of the scene's computed numbers (beat.expect): a value (near), or one number below or equal
+// to another.
+function checkNumbers(expect,st){
+ const N=st.numbers||{},bad=[],tol=v=>1e-9*Math.max(1,Math.abs(v));
+ for(const [k,v] of Object.entries(expect.near||{}))if(!(k in N)||Math.abs(N[k]-v)>Math.max(tol(v),expect.tol||0))bad.push(k+' should be '+v+', is '+N[k]);
+ for(const [a,b] of expect.less||[])if(!(N[a]<N[b]-1e-9))bad.push(a+' should be below '+b);
+ for(const [a,b] of expect.equal||[])if(!(a in N&&b in N)||Math.abs(N[a]-N[b])>tol(N[b]))bad.push(a+' should equal '+b);
+ return bad;
+}
+function check(expect,st){
+ if(!expect||!st)return [];
+ if(!ONE)return checkNumbers(expect,st);
+ const bad=[],tol=1e-9*Math.max(1,st.bound);
+ if(expect.equal&&Math.abs(st.part-st.bound)>tol)bad.push('Part should equal the bound');
+ if(expect.below&&!(st.bound-st.part>1e-6))bad.push('Part should be below the bound');
+ if(expect.positive&&!(st.least>0))bad.push('every minor should be positive');
+ if(expect.zero&&st.least!==0)bad.push('some minor should be exactly 0');
+ if(expect.minors&&st.minors!==expect.minors)bad.push(expect.minors+' minors expected');
+ return bad;
+}
+
+// One beat: caption, boxes, the explainer, then the voice (or its length, with the voice off, or for a beat with no
+// audio: a silent beat, its caption shown for its seconds).
+async function show(q,{voice=true,hold=true,offset=0,look=true}={}){
+ const mine=++token;current=q;audio.pause();
+ $('caption').textContent=q.b.say;B.dataset.track=q.t.id;
+ $('where').textContent=q.t.label+' · '+(q.bi+1)+' of '+q.t.beats.length;
+ $('status').textContent='';definitions(q.b.defs);if(fitTrack!==q.t.id){fitTrack=q.t.id;fitLean();}lit=null;bringIntoView(q,look);paint();
+ let r=null,problems=[];
+ try{r=await driveBeat(q,mine);}catch(err){problems.push(err.message);}
+ if(mine!==token)return null;
+ if(r){state=r.state;lit=r.lit;}
+ problems.push(...check(q.b.expect,state));paint();
+ if(problems.length)$('status').textContent='Explainer: '+problems.join('; ');
+ const result={state,lit,problems,boxes:statementRects(q.b).length,figure:!!figureRect()};
+ if(!hold)return result;
+ clock={q,t0:performance.now()-offset*1000};musicFollow(q,offset);
+ wiggle(q,mine);
+ let spoke=false;
+ if(voice&&q.b.audio){
+  audio.onended=null;audio.src=url(q.b.audio);audio.muted=!$('voice').checked;
+  try{   // after each wait, this beat may be over: the element may be the next item's by then
+   if(offset){await new Promise(f=>audio.addEventListener('loadedmetadata',f,{once:true}));if(mine!==token)return null;audio.currentTime=offset;}
+   await audio.play();if(mine!==token)return null;spoke=true;await new Promise(f=>{audio.onended=f;});
+  }catch(e){
+   if(mine!==token)return null;
+   if(e&&e.name==='NotAllowedError'){tapToPlay(q,offset);return null;}
+   $('status').textContent='The voice did not play here; the caption goes on.';
+  }
+ }
+ if(!spoke)await sleep(Math.max(0,q.b.seconds-offset)*1000);
+ if(mine!==token)return null;
+ await new Promise(f=>setTimeout(f,PAUSE));
+ return mine===token?result:null;
+}
+// While a narration plays on a narrow screen, the caption and every control but Pause are hidden, for the space;
+// pausing shows them again.
+let wasPlaying=false;
+// The browser refused the voice: the narration stops at this beat, Play is marked, and its press plays the beat again.
+function tapToPlay(q,offset){
+ const i=queue.indexOf(q);pausedPos=(line[i]||0)+offset;startOffset=offset;
+ playing=false;token++;audio.pause();music.pause();relock(audio);relock(music);B.classList.add('tap');setPlaying();
+ $('status').textContent='Press Play to hear the voice.';
+}
+function setPlaying(){if(playing)B.classList.remove('tap');$('play').textContent=playing?'Pause':'Play';B.classList.toggle('playing',playing);footHeight();paint();
+ if(!SA&&!ROWS&&playing&&!wasPlaying)reveal();wasPlaying=playing;tellHost(false);}
+// In a reading edition, a row-by-row narration may hold where it leaves a row until the reader has ticked the row's Lean
+// blocks ("Wait for my check", which also holds at the end of the item). The edition decides: O.left.held(row, track) gives null to go on, or a
+// promise. The player pauses as its own Pause does, at the next beat, and plays on from it when the promise resolves
+// true, unless the reader has played, paused or moved since.
+function rowHold(){
+ const a=queue[at-1],b=queue[at],H=O.left&&O.left.held;
+ if(!ROWS||typeof H!=='function'||!a||!b||a.b.row===b.b.row)return false;
+ const w=H(a.b.row,a.t.id);if(!w)return false;
+ const mine=++token,i=at;pausedPos=line[at]||0;startOffset=0;playing=false;audio.pause();music.pause();setPlaying();
+ $('status').textContent='Waiting for your check of this row.';
+ w.then(on=>{if(on&&!dead&&!playing&&token===mine&&at===i&&queue[at]===b){playing=true;run();}});
+ return true;
+}
+async function run(){
+ setPlaying();
+ while(playing&&at<queue.length){
+  const offset=startOffset;startOffset=0;
+  const done=await show(queue[at],{offset});
+  if(!done)return;at++;
+  if(at<queue.length&&rowHold())return;
+ }
+ if(at>=queue.length&&playing){playing=false;music.pause();pausedPos=total;setPlaying();$('status').textContent='End of '+(queue.length===all.length?'autoplay':queue[0].t.label)+'.';tellHost(true);}
+}
+function jump(d){if(!queue.length)queue=all;at=Math.max(0,Math.min(queue.length-1,at+d));startOffset=0;pausedPos=line[at]||0;if(playing){token++;audio.pause();run();}else show(queue[at],{hold:false});}
+$('play').addEventListener('click',()=>{
+ if(playing){pausedPos=position();const i=queue.indexOf(current);startOffset=i===at?Math.max(0,Math.min(pausedPos-line[i],current.b.seconds-0.05)):0;
+  playing=false;token++;audio.pause();music.pause();setPlaying();return;}
+ if(at>=queue.length){at=0;startOffset=0;}playing=true;run();
+});
+$('prev').addEventListener('click',()=>jump(-1));$('next').addEventListener('click',()=>jump(1));
+on(SA?document:R,'keydown',e=>{
+ if(e.target.closest&&e.target.closest('button,input,.seek'))return;
+ if(e.key===' '){e.preventDefault();$('play').click();}else if(e.key==='ArrowRight')jump(1);else if(e.key==='ArrowLeft')jump(-1);
+});
+
+// In a reading edition's narrated panel (?embed=1) the page tells the edition when it plays and when its queue ends,
+// and which track that was, so the edition can go on to the next item in the same track; it takes a track to play
+// from the address (?play=compare, ?play=all) or by message, from the edition only.
+const U=new URLSearchParams(location.search),HOST=window.parent,EMBED=SA&&U.has('embed')&&HOST!==window;
+if(EMBED)document.body.classList.add('embed');
+const trackOf=()=>queue===all?'all':queue[0]?queue[0].t.id:'all';
+function tellHost(ended){const m={kind:'nr-state',item:P.item,playing,ended,track:trackOf()};if(EMBED)HOST.postMessage(m,location.origin);else if(!SA&&O.onState)O.onState(m);}
+function playTrack(id){const ti=P.tracks.findIndex(t=>t.id===id);if(ti<0)start(all,trackButtons[P.tracks.length]);else start(all.filter(q=>q.ti===ti),trackButtons[ti]);}
+on(window,'message',e=>{
+ if(!EMBED||e.source!==HOST||e.origin!==location.origin||!e.data||e.data.kind!=='nr-cmd')return;
+ if(e.data.play)playTrack(e.data.play);else if(e.data.pause&&playing)$('play').click();
+});
+
+// Nothing plays until asked; the first beat is shown so the page is never empty. Inside an edition that beat is the
+// comparison's first, with Compare cued for Play, so the Lean statement is on screen from the start; otherwise a
+// reader would not see it until they chose that track.
+// Compare is cued at once, and its first beat shown when the explainer has loaded. Until then the reader may already
+// have pressed Play, a track or a step: that comes first, and the first beat, or the track the page asked for, is
+// skipped. (A Play pressed while the explainer was still loading was once overridden by the cue, which left the
+// player on Pause with no voice; a phone, slower to load the explainer, meets that more often.)
+function cue(ti){trackButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===ti)));queue=all.filter(q=>q.ti===ti);at=0;startOffset=0;pausedPos=0;timeline();}
+const CMP=P.tracks.findIndex(t=>t.id==='compare');
+queue=all;timeline();const first=EMBED?U.get('play'):SA?null:O.play;if(!first&&!SA&&CMP>=0)cue(CMP);
+const untouched=token;ready.then(()=>{if(dead||token!==untouched)return;if(first)playTrack(first);else show(queue[0],{hold:false,look:false});});
+// A reading edition goes on to the next item at a narration's end: it asks for a pause, then a countdown in the caption
+// bar, which the viewer can take at once or stop, so the move is not abrupt. Any other use of the player stops
+// it. countdown({label, seconds, pause}) resolves true to go on, false to stay.
+let ending=null;
+function endCountdown(go){if(!ending)return;const e=ending;ending=null;clearTimeout(e.timer);B.classList.remove('ending');if(e.el.isConnected)e.el.remove();e.done(go);}
+function countdown(o){
+ endCountdown(false);
+ return new Promise(done=>{
+  const secs=Math.max(1,Math.round(o.seconds||5)),el=document.createElement('div'),text=document.createElement('span'),n=document.createElement('b');
+  const go=document.createElement('button'),stay=document.createElement('button'),bar=document.createElement('span'),fill=document.createElement('span');
+  el.className='cd';text.className='cd-text';text.append('Next: '+o.label+' in ',n,' s');
+  go.type=stay.type='button';go.textContent='Go now';stay.textContent='Stay here';go.onclick=()=>endCountdown(true);stay.onclick=()=>endCountdown(false);
+  bar.className='cd-bar';fill.className='cd-fill';bar.append(fill);el.append(text,go,stay,bar);
+  const e=ending={done,el,timer:0};
+  const tick=k=>{if(ending!==e)return;if(k<=0){endCountdown(true);return;}n.textContent=String(k);e.timer=setTimeout(()=>tick(k-1),1000);};
+  e.timer=setTimeout(()=>{if(ending!==e)return;$('caption').replaceChildren(el);B.classList.add('ending');footHeight();
+   fill.getBoundingClientRect();fill.style.transition='width '+secs+'s linear';fill.style.width='100%';tick(secs);},Math.max(0,o.pause==null?2000:o.pause*1000));
+ });
+}
+on(B,'click',e=>{if(ending&&!(e.target.closest&&e.target.closest('.cd')))endCountdown(false);},true);
+on(SA?document:R,'keydown',()=>{if(ending)endCountdown(false);},true);
+function destroy(){endCountdown(false);dead=true;playing=false;token++;
+ if(!O.shared||OWNER===O.shared){audio.pause();audio.onended=null;music.pause();}   // shared: kept, with their sources, for the next item
+ if(!O.shared){audio.removeAttribute('src');music.removeAttribute('src');UNLOCK.delete(audio);UNLOCK.delete(music);}
+ offs.forEach(f=>f());obs.forEach(o=>o.disconnect());clearTimeout(relightTimer);}
+return {ONE,all,show,drive,paint,wiggle,seekTo,position,playTrack,destroy,countdown,pause(){if(playing)$('play').click();},
+ timeline:()=>({line,total}),get at(){return at;},get token(){return token;},get playing(){return playing;}};
+}
+
+// Inside a reading edition: the player and its page's data fill a shadow root on host, so neither page's styles reach
+// the other. O.page is the item's narrated page (its data.js beside it); O.play a track to start; O.onState hears it.
+const HERE=document.currentScript?document.currentScript.src:location.href;
+// The edition loads this script with a version (?v=, the copied files' hash), so a rebuild reaches a browser that cached
+// the old one. Its stylesheets and the explainer take it too.
+const VQ=(()=>{try{return new URL(HERE).search;}catch(e){return '';}})();
+const SHELL=`<link rel="stylesheet" href="${new URL('katex/katex.min.css'+VQ,HERE).href}"><link rel="stylesheet" href="${new URL('inline.css'+VQ,HERE).href}">
+<div class="nr-shell">
+ <div class="nr-bar"><div class="tracks" role="group" aria-label="Tracks" id="tracks"></div><span id="sitting" class="muted"></span></div>
+  <div class="stage">
+  <div class="nr-left">
+   <section class="panel written-panel"><p class="tag" id="w-tag"></p><div class="written" id="written"></div><p class="note" id="w-note"></p></section>
+   <section class="panel lean-panel"><div class="lean-main"><p class="tag" id="l-tag">Lean</p><pre class="lean" id="lean"></pre><p class="note" id="l-where"></p></div><div id="defs" class="defs" aria-live="polite"></div></section>
+   <div id="rows" class="rows" hidden></div><slot name="left"></slot>
+  </div>
+  <div class="nr-right">
+  <section class="figure" aria-label="Live explainer"><div class="grip" id="grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the figure" tabindex="0"></div><iframe id="explainer" title="Live explainer"></iframe></section>
+  <footer class="foot">
+  <div class="seekrow"><div class="seek" id="seek" role="slider" tabindex="0" aria-label="Position in the narration" aria-valuemin="0"><div class="seek-fill" id="seek-fill"></div><div id="seek-ticks"></div><div class="seek-knob" id="seek-knob"></div></div><span class="time" id="time"></span></div>
+  <nav class="controls" aria-label="Playback">
+   <button type="button" id="prev" aria-label="Previous beat">◀</button><button type="button" id="play">Play</button><button type="button" id="next" aria-label="Next beat">▶</button>
+   <label><input type="checkbox" id="voice" checked> Voice</label><label id="music-option"><input type="checkbox" id="music" checked> <span id="music-label">Music</span></label>
+   <button type="button" id="popout" aria-pressed="false" title="Pin the explainer above the caption">Pop out figure</button>
+   <span id="where" class="muted"></span><span id="status" class="status" role="status"></span>
+  </nav>
+  <p id="credit" class="credit"></p>
+  </footer>
+  </div>
+ </div>
+ <div class="nr-caption"><div class="caption" id="caption" aria-live="polite"></div></div>
+ <div id="boxes" class="boxes" aria-hidden="true"></div>
+ <audio id="audio" preload="auto"></audio>
+</div>`;
+// The page's one voice and one piano element, made by the first narration and handed to each newer one; a narration that
+// a newer one overtook while it loaded keeps elements of its own, and the edition destroys it.
+let SHARED=null,GEN=0,OWNER=0;
+// Made at once, before any wait, so that even a tap while the first item loads starts and stops them.
+function shared(){if(!SHARED){const v=document.createElement('audio');v.id='audio';v.preload='auto';SHARED={voice:v,music:new Audio()};toUnlock(SHARED.voice);toUnlock(SHARED.music);}return SHARED;}
+// The shell's stylesheets, loaded or failed, or ms gone. A sheet the browser already holds in memory is there as soon as
+// the shell is written, and WebKit (Safari, and every browser on iOS) then fires no load event for it: waiting for the
+// event alone left every item after the first a blank shell on a phone, once the sheets were in memory. So a sheet already there counts, the sheets are looked at again every 100 ms, and the wait ends after ms.
+function sheets(root,ms){
+ const links=[...root.querySelectorAll('link[rel="stylesheet"]')],done=new Set(),t0=performance.now();
+ return new Promise(f=>{
+  const look=()=>{if(links.every(l=>done.has(l)||l.sheet)||performance.now()-t0>ms){clearInterval(iv);f();}};
+  for(const l of links)for(const ev of ['load','error'])l.addEventListener(ev,()=>{done.add(l);look();},{once:true});
+  const iv=setInterval(look,100);look();
+ });
+}
+async function inline(host,O){
+ shared();
+ const gen=++GEN,page=new URL(O.page,location.href),r=await fetch(new URL('data.js',page),{cache:'no-cache'});
+ if(!r.ok)throw Error('no narration data at '+page.pathname);
+ const js=(await r.text()).trim(),P=JSON.parse(js.slice(js.indexOf('=')+1).replace(/;$/,''));
+ const root=host.shadowRoot||host.attachShadow({mode:'open'});root.innerHTML=SHELL;
+ try{
+  // The shell's Play shows before its stylesheets have loaded and the player exists: a press then is kept, and plays
+  // once the player is mounted (without this, one fresh page in ten took a prompt Play and did nothing).
+  let early=false;const pb=root.getElementById('play'),tapped=()=>{early=true;};pb.addEventListener('click',tapped);
+  await sheets(root,5000);
+  const own=gen===GEN;
+  if(own){
+   root.getElementById('audio').replaceWith(shared().voice);OWNER=gen;
+  }
+  const api=mount(root,P,{host,base:page.href,play:O.play,onState:O.onState,left:P.rows&&O.left?O.left:null,music:own?SHARED.music:null,shared:own?gen:0});
+  pb.removeEventListener('click',tapped);if(early)pb.click();   // the tap's own press already unlocked the sound
+  return api;
+ }catch(e){
+  root.innerHTML='<slot></slot>';   // the edition's notice of the failure goes in the host itself: show it, not a dead shell
+  throw e;
+ }
+}
+window.NarratedPlayer={inline};
+// A narrated page of its own: its data.js sets window.NARRATION (or window.PILOT, the name the first pages used); the
+// mounted player is window.PILOT_PLAYER, for checks that drive the page.
+{const D=window.NARRATION||window.PILOT;if(D&&document.getElementById('caption'))window.PILOT_PLAYER=mount(document,D,{});}
+})();

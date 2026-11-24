@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>INT1 · two and three groups · narrated</title>
+<link rel="stylesheet" href="../player/katex/katex.min.css">
+<link rel="stylesheet" href="../player/player.css">
+</head>
+<body>
+<header class="top">
+ <h1 id="title"></h1><div class="tracks" role="group" aria-label="Tracks" id="tracks"></div><span id="sitting" class="muted"></span>
+</header>
+<main class="stage">
+ <section class="panel written-panel" aria-labelledby="w-tag"><p class="tag" id="w-tag"></p><div class="written" id="written"></div><p class="note" id="w-note"></p></section>
+ <section class="panel lean-panel" aria-labelledby="l-tag"><div class="lean-main"><p class="tag" id="l-tag">Lean</p><pre class="lean" id="lean"></pre><p class="note" id="l-where"></p></div>
+  <div id="defs" class="defs" aria-live="polite"></div></section>
+ <section class="rows" id="rows" hidden aria-label="Each written statement beside its Lean"></section>
+ <section class="figure" aria-label="Live explainer for sitting 1">
+  <div class="grip" id="grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the figure" tabindex="0"></div>
+  <iframe id="explainer" title="Sitting 1 explainer"></iframe>
+ </section>
+</main>
+<footer class="foot">
+<div class="caption" id="caption" aria-live="polite"></div>
+<div class="seekrow"><div class="seek" id="seek" role="slider" tabindex="0" aria-label="Position in the narration" aria-valuemin="0"><div class="seek-fill" id="seek-fill"></div><div id="seek-ticks"></div><div class="seek-knob" id="seek-knob"></div></div><span class="time" id="time"></span></div>
+<nav class="controls" aria-label="Playback">
+ <button type="button" id="prev" aria-label="Previous beat">◀</button>
+ <button type="button" id="play">Play</button>
+ <button type="button" id="next" aria-label="Next beat">▶</button>
+ <label><input type="checkbox" id="voice" checked> Voice</label>
+ <label id="music-option"><input type="checkbox" id="music" checked> <span id="music-label">Music</span></label>
+ <button type="button" id="popout" aria-pressed="false" title="Pin the explainer above the caption">Pop out figure</button>
+ <span id="where" class="muted"></span>
+ <span id="status" class="status" role="status"></span>
+ <span id="credit" class="credit"></span>
+</nav>
+</footer>
+<div id="boxes" class="boxes" aria-hidden="true"></div>
+<audio id="audio" preload="auto"></audio>
+<script src="data.js"></script>
+<script src="../player/player.js"></script>
+</body>
+</html>

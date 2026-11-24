@@ -1,0 +1,130 @@
+/* The palette: dark slate, warm ink, teal boxes on the statements, amber on the figure. */
+:root{--bg:#f6f5f2;--panel:#ffffff;--ink:#1d1e22;--muted:#686660;--rule:#d6d3cc;--box:#0e8a7f;--pair1:#7a4fd0;--pair2:#c2417a;--pair3:#2f6fd0;--fig:#b97800;--on:#e6f4f2;--mono:ui-monospace,"JetBrains Mono","DejaVu Sans Mono",Menlo,monospace;--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--serif:KaTeX_Main,"Latin Modern Roman","Times New Roman",serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#18191d;--panel:#1f2128;--ink:#ece8df;--muted:#9a968d;--rule:#3a3c43;--box:#2fc9b8;--pair1:#b294f5;--pair2:#f07aa8;--pair3:#78a8f5;--fig:#f2b640;--on:#21343a}}
+:root[data-theme="dark"]{--bg:#18191d;--panel:#1f2128;--ink:#ece8df;--muted:#9a968d;--rule:#3a3c43;--box:#2fc9b8;--pair1:#b294f5;--pair2:#f07aa8;--pair3:#78a8f5;--fig:#f2b640;--on:#21343a}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans)}
+body{position:relative;padding:0 16px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.muted{color:var(--muted)}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;border-bottom:1px solid var(--rule);padding:10px 0 8px}
+.top #sitting{margin-left:auto}
+.top h1{font-weight:400;font-size:clamp(22px,3vw,34px);margin:0;overflow-wrap:anywhere;min-width:0}
+.intro{display:none}
+.intro b{color:var(--ink);font-weight:600}
+.tracks{display:flex;flex-wrap:wrap;gap:8px}
+.tracks button,.controls button{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:6px 12px;cursor:pointer}
+.tracks button[aria-pressed="true"]{border-color:var(--box);box-shadow:inset 0 0 0 1px var(--box)}
+/* Landscape: the written statement full height on the left, the Lean wide on the right with
+   its definitions beside it, and the explainer under the Lean. */
+.stage{display:grid;grid-template-columns:minmax(0,.75fr) minmax(0,.9fr) minmax(0,1.5fr);gap:12px;margin-top:10px}
+.lean-main{max-width:100%}.lean-main .note{width:0;min-width:100%}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-width:0;overflow:auto}
+.tag{margin:0 0 8px;color:var(--muted);font-size:14px}
+.written{font-family:var(--serif);font-size:clamp(15px,1.05vw,19px);line-height:1.5}
+.wline{margin:2px 0}
+.wseg .katex{font-size:1.05em}
+.note{margin:10px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
+.lean{font-family:var(--mono);font-size:clamp(13px,.85vw,15px);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.defs:empty{display:none}
+.defs{margin-top:12px;border-top:1px solid var(--rule);padding-top:8px}
+.def{font-family:var(--mono);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+.def-where{font-size:12px;color:var(--muted);margin:8px 0 0}
+.figure{min-width:0;position:relative}
+.figure .box{z-index:2}
+.grip{display:none}
+.figure iframe{width:100%;height:100%;border:1px solid var(--rule);border-radius:12px;background:var(--panel);display:block}
+/* Wide screens: one screen, no page scroll; the stage takes what the header and the caption leave. Each part names its
+   row: otherwise, with the introduction hidden, the stage slides into the second, auto row and the footer takes the
+   rest, so a short statement leaves the figure 200 px tall on a 1080 px screen. */
+@media (min-width:1001px){html,body{height:100%}body{height:100vh;overflow:hidden;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;padding-bottom:0}.top{grid-row:1}.intro{grid-row:2}.stage{grid-row:3}.foot{grid-row:4}.stage{min-height:0}.stage>*{max-height:100%}.figure{height:100%}}
+.foot{background:var(--bg);border-top:1px solid var(--rule);z-index:5;padding:8px 16px 0;margin:10px -16px 0}
+@media (max-width:1000px){.foot{position:fixed;left:0;right:0;bottom:0;margin:0}}
+.caption{font-size:clamp(16px,1.8vw,22px);line-height:1.4;text-align:center;max-width:1100px;margin:0 auto;min-height:2.8em}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:6px 0 10px}
+/* The seek bar: the whole queue, a tick at each claim, a stronger tick where a track starts. */
+.seekrow{display:flex;align-items:center;gap:10px;max-width:1400px;margin:4px auto 0}
+.seek{position:relative;flex:1;height:18px;cursor:pointer;touch-action:none}
+.seek::before{content:'';position:absolute;left:0;right:0;top:7px;height:4px;border-radius:2px;background:var(--rule)}
+.seek-fill{position:absolute;left:0;top:7px;height:4px;border-radius:2px;background:var(--box);width:0}
+.seek-tick{position:absolute;top:4px;width:2px;height:10px;margin-left:-1px;background:var(--muted);opacity:.55}
+.seek-tick.track{top:1px;height:16px;opacity:1}
+.seek-knob{position:absolute;top:3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--box)}
+.seek:focus-visible{outline:2px solid var(--box);outline-offset:3px}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px;min-width:92px;text-align:right}
+.controls label{display:flex;align-items:center;gap:5px;color:var(--muted)}
+.status{color:var(--fig);font-size:13px}
+body.tap #play{border:2px solid var(--box);font-weight:600;padding:5px 16px}
+.credit{margin-left:auto;color:var(--muted);font-size:12px}
+.credit:not(:empty){display:flex;flex-wrap:wrap;column-gap:1.4em}
+.boxes{position:absolute;inset:0 auto auto 0;width:0;height:0;pointer-events:none;z-index:4}
+.box{position:absolute;border:2px solid var(--box);border-radius:5px;transition:left .35s,top .35s,width .35s,height .35s,opacity .25s}
+.box.fig{border-color:var(--fig);border-width:2.5px}
+/* compare pairs: one colour and number per written/Lean pair; a span with no counterpart is dashed */
+.box.p0{--pc:var(--box)}.box.p1{--pc:var(--pair1,#7a4fd0)}.box.p2{--pc:var(--pair2,#c2417a)}.box.p3{--pc:var(--pair3,#2f6fd0)}
+.box[class*=' p']{border-color:var(--pc)}.box.alone{border:2px dashed var(--muted,#686660)}
+.box[data-n]::after{content:attr(data-n);position:absolute;top:-10px;left:-10px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;border-radius:8px;background:var(--pc);color:#fff;font:600 10.5px/16px var(--sans,system-ui);text-align:center}
+/* Each learning track shows only its own statement; compare
+   shows both. */
+body[data-track="math"] .lean-panel,body[data-track="lean"] .written-panel{display:none}
+body[data-track="math"] .stage{grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr)}
+body[data-track="lean"] .stage{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+/* A row-by-row item (P.rows): the rows take the two statements' place, each a written statement beside its Lean; the
+   beat's row is marked, and each learning track shows its own column only. */
+.rows[hidden]{display:none}
+.rows{background:var(--panel);border:1px solid var(--rule);border-radius:10px;min-width:0}
+.row-head,.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:1px solid var(--rule)}
+.row:last-child{border-bottom:0}
+.row-head .side{font-weight:600;font-size:14px;padding:8px 14px}
+.r-written,.r-lean{min-width:0;padding:10px 14px 12px}
+.r-written{border-right:1px solid var(--rule)}
+.r-label{margin:0 0 6px;font-weight:600;font-size:14px}
+.r-prose{font-size:15px;line-height:1.55}
+.r-prose p{margin:0 0 6px}
+.r-prose code,.r-code{font-family:var(--mono)}
+.r-where{margin:0 0 4px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.r-code{font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+.row.nr-on{box-shadow:inset 3px 0 0 var(--box)}
+.rows[data-track="math"] :is(.r-lean,.row-head .side:last-child),.rows[data-track="lean"] :is(.r-written,.row-head .side:first-child){display:none}
+.rows[data-track="math"] :is(.row,.row-head),.rows[data-track="lean"] :is(.row,.row-head){grid-template-columns:minmax(0,1fr)}
+.rows[data-track="math"] .r-written{border-right:0}
+body.rows :is(.written-panel,.lean-panel){display:none}
+body.rows .stage,body.rows[data-track] .stage{grid-template-columns:minmax(0,1.4fr) minmax(0,1.4fr)}
+.rows{overflow:auto}
+#popout{display:none}
+@media (max-width:1000px){
+ .stage,body[data-track] .stage,body.rows .stage,body.rows[data-track] .stage{grid-template-columns:minmax(0,1fr)}
+ /* Row by row on a narrow screen: each row's written statement above its Lean, and the rows scroll with the page. */
+ .rows{overflow:visible}
+ .row-head,.row{grid-template-columns:minmax(0,1fr)}
+ .row-head .side:last-child{display:none}
+ .r-written{border-right:0;border-bottom:1px solid var(--rule)}
+ .rows[data-track="math"] .r-written{border-bottom:0}
+ .figure iframe{height:560px}
+ body{padding-bottom:calc(var(--foot,190px) + 20px)}
+ #popout{display:inline-block}#popout[aria-pressed="true"]{border-color:var(--fig)}
+ /* Popped out: the explainer is pinned above the caption at the height the viewer drags its grip to, and the
+    statements scroll in the space left above it. */
+ body.pop{padding-bottom:calc(var(--foot,190px) + var(--figh,40vh) + 16px)}
+ body.pop .figure{position:fixed;left:8px;right:8px;bottom:calc(var(--foot,190px) + 6px);height:var(--figh,40vh);z-index:6;display:flex;flex-direction:column;filter:drop-shadow(0 4px 12px rgba(0,0,0,.22))}
+ body.pop .grip{display:block;flex:none;height:24px;margin:0 22%;background:var(--panel);border:1px solid var(--rule);border-bottom:0;border-radius:12px 12px 0 0;cursor:ns-resize;touch-action:none;position:relative}
+ body.pop .grip::before{content:'';position:absolute;left:50%;top:9px;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:var(--muted)}
+ body.pop .grip:focus-visible{outline:2px solid var(--box)}
+ body.pop .figure iframe{flex:1;height:auto;min-height:0}
+ body.pop .boxes{z-index:7}
+ /* Playing: the voice carries the caption, so the bar shrinks to the seek bar and Pause. */
+ body.playing .caption,body.playing .controls>:not(#play){display:none}
+ body.playing .foot{display:flex;align-items:center;gap:10px;padding:6px 12px}
+ body.playing .seekrow{flex:1;margin:0}
+ body.playing .controls{padding:0}
+}
+/* No popout on a touch screen, a phone above all: the reader scrolls between the statements and the figure (player.js, TOUCH). */
+@media (hover:none) and (pointer:coarse){#popout{display:none}}
+/* An option the page has no use for (no voiced beat, no music) is hidden; the rule above shows every label. */
+.controls label[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.box{transition:none}}
+/* In a reading edition's narrated panel the edition gives the context, so the page drops its introduction. */
+body.embed .intro{display:none}
+
+/* A note's ⓘ: small, in the tag's colour, its text a hover or a click away. */
+.info{display:inline-grid;place-items:center;width:1.2em;height:1.2em;border:0;border-radius:50%;padding:0;margin:0 0 0 5px;vertical-align:.05em;background:var(--muted);color:var(--panel,#fff);font:600 .82em/1 Georgia,'Times New Roman',serif;cursor:pointer}.info:hover,.info[aria-expanded="true"]{background:var(--ink)}.info:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.note .more{display:block;margin-top:4px}.note .more[hidden],.note[hidden]{display:none}

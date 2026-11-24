@@ -1,0 +1,28 @@
+{
+  "items": {
+    "INT1": {
+      "rows": [
+        {
+          "label": "Two groups",
+          "written": "Twice a natural number $n$ is $2n$.",
+          "lean": [
+            {
+              "name": "Toy.twice"
+            }
+          ],
+          "no_published": "A synthetic comparison written for this example."
+        },
+        {
+          "label": "Three groups",
+          "written": "Three times a natural number $n$ is $3n$.",
+          "lean": [
+            {
+              "name": "Toy.thrice"
+            }
+          ],
+          "no_published": "A synthetic comparison written for this example."
+        }
+      ]
+    }
+  }
+}

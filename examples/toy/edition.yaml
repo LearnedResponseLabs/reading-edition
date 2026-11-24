@@ -1,0 +1,30 @@
+# A toy reading edition: one definition, one theorem, one unformalized remark. See docs/CONFIG.md.
+id: toy
+title: Toy Reading Edition
+root: .
+output: out/page
+paper:
+  dir: paper
+  tex: main.tex
+lean:
+  root: lean
+  solution_dir: Toy
+ledgers:
+  default_reviewer: author
+  dir: ledgers
+page:
+  subtitle_html: The formal statements of a <em>toy paper on doubling</em>, beside the paper.
+  definitions_label: Toy/Defs.lean
+  overview:
+    cards:
+      - {n: "{theorems}", l: "frozen theorem"}
+      - {n: "{examples}", l: "defining equation, proved by rfl"}
+      - {n: "{items}", l: "items to check, in {sittings_word} sittings"}
+    summary:
+      p:
+        - The toy paper defines doubling, $d(n) = 2n$, and states that $d(n)$ is even for every natural number $n$.
+        - Its {theorems} theorem and {examples} defining equation have frozen Lean statements; nothing is left out.
+        - The Lean is one file of definitions and one of statements, with no library beyond Lean's core.
+    sections:
+      - h: What the machine has done
+        p: The Lean kernel checks the proof. What a person judges is whether [[S01]] and [[S02]] say what the paper says.

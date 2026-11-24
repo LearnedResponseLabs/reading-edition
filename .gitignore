@@ -1,0 +1,23 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Local tools and editors
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.venv/
+venv/
+.coverage
+htmlcov/
+examples/*/out/
+examples/*/ledgers/

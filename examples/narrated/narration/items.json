@@ -1,0 +1,18 @@
+{
+  "items": {
+    "S01": {
+      "page": "narration/S01/index.html",
+      "label": "The defining equation",
+      "seconds": 11
+    },
+    "INT1": {
+      "page": "narration/INT1/index.html",
+      "label": "Two and three groups",
+      "seconds": 8,
+      "rows": [
+        "Toy.twice",
+        "Toy.thrice"
+      ]
+    }
+  }
+}

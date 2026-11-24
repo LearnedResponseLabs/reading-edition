@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Groups of objects · synthetic figure</title>
+<style>
+:root{--ink:#1d1e22;--muted:#686660;--dot:#b97800;--bg:#ffffff}
+body{margin:0;padding:12px;font:15px system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+svg{display:block;width:100%;max-width:420px;height:auto}
+.readout{margin:8px 0;font-variant-numeric:tabular-nums}
+label{display:flex;gap:8px;align-items:center;margin:4px 0;color:var(--muted)}
+</style>
+</head>
+<body>
+<!-- A synthetic live figure for the narrated example: `groups` rows of `each` objects. It answers the narration
+     player's messages (docs/NARRATED.md, The figure): a cp-drive sets its state and names what to light, and the
+     answer, a cp-state, gives back the state, its numbers, and the lit element's rectangle. -->
+<svg id="picture" viewBox="0 0 420 200" role="img" aria-label="Groups of objects"></svg>
+<p class="readout"><span data-light="total" id="total"></span></p>
+<label>groups <input type="range" id="groups" min="1" max="4" step="1"></label>
+<label>objects in each group <input type="range" id="each" min="1" max="5" step="1"></label>
+<script>
+(function(){
+'use strict';
+const INITIAL={groups:2,each:3},state=Object.assign({},INITIAL);
+const SCENE=new URLSearchParams(location.hash.slice(1)).get('scene')||'groups';
+const svg=document.getElementById('picture'),NS='http://www.w3.org/2000/svg';
+function draw(){
+ svg.textContent='';
+ const all=document.createElementNS(NS,'g');all.setAttribute('data-light','dots');svg.append(all);
+ for(let g=0;g<state.groups;g++){
+  const row=document.createElementNS(NS,'g');row.setAttribute('data-light','group-'+(g+1));all.append(row);
+  for(let i=0;i<state.each;i++){const c=document.createElementNS(NS,'circle');
+   c.setAttribute('cx',String(40+i*60));c.setAttribute('cy',String(30+g*45));c.setAttribute('r','16');c.setAttribute('fill','var(--dot)');row.append(c);}
+ }
+ document.getElementById('total').textContent=state.groups+' groups of '+state.each+': '+state.groups*state.each+' objects';
+ for(const k of ['groups','each'])document.getElementById(k).value=String(state[k]);
+}
+const numbers=()=>({groups:state.groups,each:state.each,total:state.groups*state.each});
+// The reader moves a slider: the figure redraws and tells the player, which asks for its box again.
+for(const k of ['groups','each'])document.getElementById(k).addEventListener('input',e=>{state[k]=Number(e.target.value);draw();
+ if(parent!==window)parent.postMessage({kind:'cp-changed',scene:SCENE},'*');});
+addEventListener('message',e=>{
+ const m=e.data;if(!e.source||!m||m.kind!=='cp-drive')return;
+ const reply={kind:'cp-state',id:m.id,scene:m.scene,error:'',state:null,lit:null};
+ try{
+  if(m.scene!==SCENE)throw Error('No such scene.');
+  const set=m.set||{},next=Object.assign({},set.initial?INITIAL:state);
+  for(const [k,v] of Object.entries(set)){if(k==='initial')continue;
+   if(!(k in INITIAL))throw Error('No slider '+k+'.');
+   const el=document.getElementById(k);if(!Number.isInteger(v)||v<Number(el.min)||v>Number(el.max))throw Error(k+' must be a whole number from '+el.min+' to '+el.max+'.');
+   next[k]=v;}
+  Object.assign(state,next);draw();
+  if(m.light){const el=svg.querySelector('[data-light="'+m.light.group+'"]')||document.querySelector('.readout [data-light="'+m.light.group+'"]');
+   if(!el)throw Error('No such light target.');const r=el.getBoundingClientRect();reply.lit={x:r.left,y:r.top,width:r.width,height:r.height};}
+  reply.state=Object.assign({},state,{numbers:numbers()});
+ }catch(err){reply.error=err.message;}
+ e.source.postMessage(reply,'*');
+});
+draw();
+})();
+</script>
+</body>
+</html>

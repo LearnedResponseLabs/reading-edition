@@ -1,0 +1,53 @@
+id: narrated
+title: Synthetic narrated edition
+root: .
+output: out/page
+paper:
+  dir: paper
+  tex: main.tex
+  pdf: main.pdf
+lean:
+  root: lean
+  solution_dir: Toy
+ledgers:
+  default_reviewer: author
+  dir: ledgers
+  files:
+    preview: preview-ledger.json
+page:
+  subtitle_html: Narrated comparisons of natural-number multiples. All content
+    is synthetic.
+  definitions_label: Toy/Defs.lean
+  overview:
+    cards:
+    - n: '{theorems}'
+      l: frozen theorem
+    - n: '{examples}'
+      l: defining equation, proved by rfl
+    - n: '{items}'
+      l: items to check, in {sittings_word} sittings
+    summary:
+      p:
+      - The toy paper defines doubling, $d(n) = 2n$, and states that $d(n)$ is even
+        for every natural number $n$.
+      - Its {theorems} theorem and {examples} defining equation have frozen Lean statements;
+        nothing is left out.
+      - The Lean is one file of definitions and one of statements, with no library
+        beyond Lean's core.
+      - An additional interface item compares two definitions row by row, with a narration
+        player.
+    sections:
+    - h: What the machine has done
+      p: The Lean kernel checks the proof. What a person judges is whether [[S01]]
+        and [[S02]] say what the paper says.
+narrated:
+  title: Narrated comparison
+  intro: A synthetic example of the engine's narration player, with silent beats and a small live figure.
+  copy:
+  - narration
+  items_file: narration/items.json
+  player:
+    at: narration/player
+  inline:
+    items:
+    - INT1

@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""The editions command, run from a checkout (no install needed)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from reading_edition.cli import main  # noqa: E402
+
+main()

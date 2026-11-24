@@ -1,0 +1,22 @@
+{
+ "title": "Not formalized",
+ "reading_aid_notice": "READING AID. Not part of the trusted text; the Lean text is authoritative.",
+ "pins": {},
+ "items": [
+  {
+   "id": "UF-INJ",
+   "item": "Remark 1: the map d is injective.",
+   "proved_in_paper": [
+    {
+     "label": "rem:injective",
+     "pages": "1",
+     "line_start": 17,
+     "line_end": 19
+    }
+   ],
+   "thm_main_depends": "No: Theorem 1 does not use it.",
+   "position": "off",
+   "note": ""
+  }
+ ]
+}

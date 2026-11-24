@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "id": "INT1",
+      "title": "Two and three groups",
+      "lean": [
+        {
+          "name": "Toy.twice",
+          "file": "Toy/Compare.lean",
+          "line_start": 3,
+          "line_end": 3,
+          "text": "def twice (n : Nat) : Nat := 2 * n",
+          "file_sha256": "86f576e8cbddcdf88ca94013eb8d814e270d9479bedbd6c781f1f9e2ad20b93f"
+        },
+        {
+          "name": "Toy.thrice",
+          "file": "Toy/Compare.lean",
+          "line_start": 4,
+          "line_end": 4,
+          "text": "def thrice (n : Nat) : Nat := 3 * n",
+          "file_sha256": "86f576e8cbddcdf88ca94013eb8d814e270d9479bedbd6c781f1f9e2ad20b93f"
+        }
+      ],
+      "published": [],
+      "paper": [],
+      "worked_comparisons": [],
+      "author_must_check_by_hand": [
+        "Each definition returns the stated multiple of a natural number."
+      ],
+      "reading_aid_notice": "Synthetic example. The captions and figure are reading aids, not evidence of a proof."
+    }
+  ]
+}

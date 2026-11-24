@@ -1,0 +1,173 @@
+{
+  "title": "Toy reading edition",
+  "reading_aid_notice": "READING AID. Not part of the trusted text; the Lean text is authoritative.",
+  "schema": "reading-edition/statements/v1",
+  "pins": {
+    "challenge": {
+      "path": "lean/Challenge/Toy.lean",
+      "sha256": "b4e9729702b8b2c98ff38c7b81896ea4df8d37bd6fdc0feda836c3bf888d427e"
+    },
+    "defs": {
+      "path": "lean/Toy/Defs.lean",
+      "sha256": "ab9e489f8accc27366a6772e1b209bdfce4ba797972900bb54e7220ca805ef08"
+    },
+    "main_tex": {
+      "path": "paper/main.tex",
+      "sha256": "0fe7230a9e474752405b7299d7eb150ca169249ac59eb226fed55e78ec7db68e"
+    },
+    "comparison": {
+      "path": "lean/Toy/Compare.lean",
+      "sha256": "86f576e8cbddcdf88ca94013eb8d814e270d9479bedbd6c781f1f9e2ad20b93f"
+    },
+    "main_pdf": {
+      "path": "paper/main.pdf",
+      "sha256": "14e4873ef2973bf15d0442e2e3fcd7bc73a33e361e82abc85ac51477e4a8bcbe"
+    }
+  },
+  "counts": {
+    "theorems": 1,
+    "examples": 1,
+    "records": 2
+  },
+  "examples": {},
+  "anchors": {
+    "A001": {
+      "kind": "lines",
+      "label": null,
+      "tex_file": "paper/main.tex",
+      "line_start": 8,
+      "line_end": 10,
+      "tex_sha256": "0fe7230a9e474752405b7299d7eb150ca169249ac59eb226fed55e78ec7db68e",
+      "text": "\\begin{definition}\\label{def:double}\nFor a natural number $n$, let $d(n) = 2n$.\n\\end{definition}",
+      "page": 1,
+      "page_end": 1
+    },
+    "A002": {
+      "kind": "lines",
+      "label": null,
+      "tex_file": "paper/main.tex",
+      "line_start": 11,
+      "line_end": 13,
+      "tex_sha256": "0fe7230a9e474752405b7299d7eb150ca169249ac59eb226fed55e78ec7db68e",
+      "text": "\\begin{theorem}\\label{thm:even}\nFor every natural number $n$, the number $d(n)$ is even.\n\\end{theorem}",
+      "page": 1,
+      "page_end": 1
+    },
+    "A003": {
+      "kind": "lines",
+      "label": null,
+      "tex_file": "paper/main.tex",
+      "line_start": 17,
+      "line_end": 19,
+      "tex_sha256": "0fe7230a9e474752405b7299d7eb150ca169249ac59eb226fed55e78ec7db68e",
+      "text": "\\begin{remark}\\label{rem:injective}\nThe map $d$ is injective, since $2m = 2n$ implies $m = n$.\n\\end{remark}",
+      "page": 1,
+      "page_end": 1
+    }
+  },
+  "definitions": {
+    "double": {
+      "kind": "def",
+      "file": "Toy/Defs.lean",
+      "line_start": 4,
+      "line_end": 4,
+      "file_sha256": "ab9e489f8accc27366a6772e1b209bdfce4ba797972900bb54e7220ca805ef08"
+    }
+  },
+  "mathlib_notions": {},
+  "symbol_table": {
+    "double": {
+      "paper": "d",
+      "lean_defined": "Defs.lean def double",
+      "paper_defined": "Definition 1"
+    }
+  },
+  "statements": [
+    {
+      "id": "S01",
+      "order": 1,
+      "kind": "example",
+      "lean_name": "example #1 (defining equation of double)",
+      "appendix_paragraph": "Definition 1",
+      "lean": {
+        "file": "Challenge/Toy.lean",
+        "line_start": 5,
+        "line_end": 5,
+        "file_sha256": "b4e9729702b8b2c98ff38c7b81896ea4df8d37bd6fdc0feda836c3bf888d427e",
+        "text": "example (n : Nat) : double n = 2 * n := rfl"
+      },
+      "paper_anchors": [
+        {
+          "anchor": "A001",
+          "role": "Definition 1",
+          "page": 1
+        }
+      ],
+      "reading": {
+        "text": "double n is 2n.",
+        "is_reading_aid": true,
+        "notice": "READING AID. Not part of the trusted text; the Lean text is authoritative."
+      },
+      "symbols": [
+        "double"
+      ],
+      "definitions_used": [
+        "double"
+      ],
+      "mathlib_used": [],
+      "rests_on": {
+        "summary": "Nothing beyond the definition.",
+        "hypotheses": [],
+        "interface": [],
+        "unformalized": []
+      },
+      "examples": [],
+      "watch_for": [
+        "Lean's 2 * n and the paper's 2n are the same natural number."
+      ]
+    },
+    {
+      "id": "S02",
+      "order": 2,
+      "kind": "theorem",
+      "lean_name": "Toy.double_even",
+      "appendix_paragraph": "Theorem 1",
+      "lean": {
+        "file": "Challenge/Toy.lean",
+        "line_start": 7,
+        "line_end": 8,
+        "file_sha256": "b4e9729702b8b2c98ff38c7b81896ea4df8d37bd6fdc0feda836c3bf888d427e",
+        "text": "theorem double_even (n : Nat) : 2 \u2223 double n := by\n  sorry"
+      },
+      "paper_anchors": [
+        {
+          "anchor": "A002",
+          "role": "Theorem 1",
+          "page": 1
+        }
+      ],
+      "reading": {
+        "text": "2 divides d(n), i.e. d(n) is even.",
+        "is_reading_aid": true,
+        "notice": "READING AID. Not part of the trusted text; the Lean text is authoritative."
+      },
+      "symbols": [
+        "double"
+      ],
+      "definitions_used": [
+        "double"
+      ],
+      "mathlib_used": [],
+      "rests_on": {
+        "summary": "Nothing outside Lean.",
+        "hypotheses": [],
+        "interface": [],
+        "unformalized": []
+      },
+      "examples": [],
+      "watch_for": [
+        "Evenness is stated as divisibility by 2."
+      ]
+    }
+  ]
+}

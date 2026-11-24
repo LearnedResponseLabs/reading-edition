@@ -1,0 +1,7 @@
+lean:
+  tag: example-v1
+  tree: lean
+  prefix_map:
+    lean/: ''
+paper:
+  url: paper.pdf

@@ -1,0 +1,20 @@
+\documentclass{article}
+\usepackage{amsmath,amsthm}
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+\begin{document}
+\section{Doubling}
+\begin{definition}\label{def:double}
+For a natural number $n$, let $d(n) = 2n$.
+\end{definition}
+\begin{theorem}\label{thm:even}
+For every natural number $n$, the number $d(n)$ is even.
+\end{theorem}
+\begin{proof}
+$d(n) = 2n$ is twice a natural number.
+\end{proof}
+\begin{remark}\label{rem:injective}
+The map $d$ is injective, since $2m = 2n$ implies $m = n$.
+\end{remark}
+\end{document}

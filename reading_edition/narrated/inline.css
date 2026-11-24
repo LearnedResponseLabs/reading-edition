@@ -1,0 +1,129 @@
+/* A narrated page inside a reading edition (player.js `inline`): the statements on the left scroll past the live
+   explainer, which stays on the right with small controls under it; past the statements' end the explainer scrolls
+   up too. The two statements sit side by side; the caption shows only while something plays, centred, with the
+   controls on the right. Colours come from the edition's variables. */
+:host{display:block}
+*{box-sizing:border-box}
+.nr-shell{container-type:inline-size;--panel:var(--surface,#fff);--box:var(--nr-box,#0e8a7f);--fig:var(--nr-fig,#b97800);--pair1:var(--nr-pair1,#7a4fd0);--pair2:var(--nr-pair2,#c2417a);--pair3:var(--nr-pair3,#2f6fd0);--on:var(--accent-soft,#e6f4f2);
+ --mono:var(--font-mono,ui-monospace,"JetBrains Mono",Menlo,monospace);--sans:var(--font-body,system-ui,sans-serif);
+ --serif:KaTeX_Main,"Latin Modern Roman","Times New Roman",serif;position:relative;color:var(--ink);font-family:var(--sans)}
+.muted{color:var(--muted)}
+.nr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.nr-bar #sitting{margin-left:auto;font-size:13px}
+.intro{display:none}
+.intro b{color:var(--ink);font-weight:600}
+.tracks{display:flex;flex-wrap:wrap;gap:8px}
+.tracks button,.controls button{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:5px 12px;cursor:pointer}
+.tracks button[aria-pressed="true"]{border-color:var(--box);box-shadow:inset 0 0 0 1px var(--box)}
+/* The written and the Lean statements side by side (one alone when a track hides the other), then the right column. */
+.stage{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(min(640px,52%),1fr);gap:12px;margin-top:10px;align-items:start}
+.nr-left{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;min-width:0;align-items:start}
+/* Too narrow for three columns: the statements stack, and the explainer keeps the width its sliders need. */
+@container (max-width:1300px){.nr-left{grid-auto-flow:row}}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:12px 14px;min-width:0;overflow-x:auto}
+.tag{margin:0 0 8px;color:var(--muted);font-size:13.5px}
+.written{font-family:var(--serif);font-size:clamp(15px,1.05vw,19px);line-height:1.5}
+.wline{margin:2px 0}
+.wseg .katex{font-size:1.05em}
+.note{margin:10px 0 0;color:var(--muted);font-size:12.5px;line-height:1.4}
+.lean{font-family:var(--mono);font-size:clamp(12.5px,.75vw,14px);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.defs:empty{display:none}
+.defs{margin-top:12px;border-top:1px solid var(--rule);padding-top:8px}
+.def{font-family:var(--mono);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
+.def-where{font-size:12px;color:var(--muted);margin:8px 0 0}
+/* The right column: the explainer, as tall as its content (player.js sets --fith, never more than the window leaves
+   beside the controls, so it never scrolls inside), and the controls under it. */
+.nr-right{position:sticky;top:8px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.figure{position:relative;height:var(--fith,calc(100vh - 200px));min-height:240px;min-width:0}
+.figure .box{z-index:2}
+.grip{display:none}
+.figure iframe{width:100%;height:100%;border:1px solid var(--rule);border-radius:10px;background:var(--panel);display:block}
+.foot{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:4px 10px 2px;font-size:12.5px}
+/* The caption only while something plays: a centred bar at the window's foot under the stage. */
+.nr-caption{position:sticky;bottom:0;z-index:5;background:var(--bg,#fff);border-top:1px solid var(--rule);padding:8px 16px 10px;margin-top:10px}
+.nr-caption .caption{font-size:clamp(15px,1.15vw,19px);line-height:1.45;text-align:center;max-width:980px;margin:0 auto}
+.nr-shell:not(.playing) .nr-caption,.nr-shell.narrow .nr-caption{display:none}
+.foot .caption{font-size:13.5px;line-height:1.4;margin:2px 0 4px}
+.nr-shell:not(.playing) .foot .caption{display:none}
+/* The countdown to the next item takes the caption's place while nothing plays. */
+.nr-shell.ending:not(.narrow) .nr-caption{display:block}
+.nr-shell.ending .foot .caption{display:block}
+.cd{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px}
+.cd button{font-size:13px;padding:2px 10px;border-radius:6px}
+.cd-bar{flex:0 0 100%;max-width:420px;height:3px;border-radius:2px;background:var(--rule);overflow:hidden}
+.cd-fill{display:block;height:100%;width:0;background:var(--box)}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:2px 0}
+.controls button{font-size:12.5px;padding:1px 8px;border-radius:6px}
+.controls label{display:flex;align-items:center;gap:3px;color:var(--muted)}
+.seekrow{display:flex;align-items:center;gap:8px;margin:0}
+.seek{position:relative;flex:1;height:18px;cursor:pointer;touch-action:none}
+.seek::before{content:'';position:absolute;left:0;right:0;top:7px;height:4px;border-radius:2px;background:var(--rule)}
+.seek-fill{position:absolute;left:0;top:7px;height:4px;border-radius:2px;background:var(--box);width:0}
+.seek-tick{position:absolute;top:4px;width:2px;height:10px;margin-left:-1px;background:var(--muted);opacity:.55}
+.seek-tick.track{top:1px;height:16px;opacity:1}
+.seek-knob{position:absolute;top:3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--box)}
+.seek:focus-visible{outline:2px solid var(--box);outline-offset:3px}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;min-width:76px;text-align:right}
+.status{color:var(--fig);font-size:12px}
+.nr-shell.tap #play{border:2px solid var(--box);font-weight:600;font-size:14px;padding:3px 14px}
+.credit{margin:0 0 2px;color:var(--muted);font-size:10.5px}
+.credit:empty{display:none}
+.credit:not(:empty){display:flex;flex-wrap:wrap;column-gap:1.4em}
+.boxes{position:absolute;inset:0 auto auto 0;width:0;height:0;pointer-events:none;z-index:4}
+.box{position:absolute;border:2px solid var(--box);border-radius:5px;transition:left .35s,top .35s,width .35s,height .35s,opacity .25s}
+.box.fig{border-color:var(--fig);border-width:2.5px}
+/* compare pairs: one colour and number per written/Lean pair; a span with no counterpart is dashed */
+.box.p0{--pc:var(--box)}.box.p1{--pc:var(--pair1,#7a4fd0)}.box.p2{--pc:var(--pair2,#c2417a)}.box.p3{--pc:var(--pair3,#2f6fd0)}
+.box[class*=' p']{border-color:var(--pc)}.box.alone{border:2px dashed var(--muted,#686660)}
+.box[data-n]::after{content:attr(data-n);position:absolute;top:-10px;left:-10px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;border-radius:8px;background:var(--pc);color:#fff;font:600 10.5px/16px var(--sans,system-ui);text-align:center}
+/* A row-by-row item (P.rows): the rows take the two statements' place, each a written statement beside its Lean; the
+   beat's row is marked, and each learning track shows its own column only. */
+.rows[hidden]{display:none}
+.rows{background:var(--panel);border:1px solid var(--rule);border-radius:10px;min-width:0}
+.row-head,.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:1px solid var(--rule)}
+.row:last-child{border-bottom:0}
+.row-head .side{font-weight:600;font-size:14px;padding:8px 14px}
+.r-written,.r-lean{min-width:0;padding:10px 14px 12px}
+.r-written{border-right:1px solid var(--rule)}
+.r-label{margin:0 0 6px;font-weight:600;font-size:14px}
+.r-prose{font-size:15px;line-height:1.55}
+.r-prose p{margin:0 0 6px}
+.r-prose code,.r-code{font-family:var(--mono)}
+.r-where{margin:0 0 4px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.r-code{font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+.row.nr-on{box-shadow:inset 3px 0 0 var(--box)}
+.rows[data-track="math"] :is(.r-lean,.row-head .side:last-child),.rows[data-track="lean"] :is(.r-written,.row-head .side:first-child){display:none}
+.rows[data-track="math"] :is(.row,.row-head),.rows[data-track="lean"] :is(.row,.row-head){grid-template-columns:minmax(0,1fr)}
+.rows[data-track="math"] .r-written{border-right:0}
+.nr-shell.rows :is(.written-panel,.lean-panel){display:none}
+/* Each learning track shows only its own statement; compare shows both. */
+.nr-shell[data-track="math"] .lean-panel,.nr-shell[data-track="lean"] .written-panel{display:none}
+#popout{display:none}
+/* A narrow section (a phone, or a narrow window): one column, the controls stuck to the foot of the window; the
+   explainer can be popped out above them. */
+.nr-shell.narrow .stage{grid-template-columns:minmax(0,1fr)}
+.nr-shell.narrow .nr-right{display:contents}
+.nr-shell.narrow .foot{position:sticky;bottom:0;z-index:5;border-radius:10px 10px 0 0;margin-top:6px}
+.nr-shell.narrow .figure{position:relative;top:auto;height:min(560px,70vh)}
+.nr-shell.narrow #popout{display:inline-block}
+.nr-shell.narrow #popout[aria-pressed="true"]{border-color:var(--fig)}
+/* No popout on a touch screen, a phone above all: the reader scrolls between the statements and the figure (player.js, TOUCH). */
+@media (hover:none) and (pointer:coarse){.nr-shell.narrow #popout{display:none}}
+/* An option the page has no use for (no voiced beat, no music) is hidden; the rule above shows every label. */
+.controls label[hidden]{display:none}
+.nr-shell.narrow.pop .stage{padding-bottom:calc(var(--figh,40vh) + 16px)}
+.nr-shell.narrow.pop .figure{position:fixed;left:8px;right:8px;top:auto;bottom:var(--popb,calc(var(--foot,190px) + 6px));height:var(--figh,40vh);z-index:6;display:flex;flex-direction:column;filter:drop-shadow(0 4px 12px rgba(0,0,0,.22))}
+.nr-shell.narrow.pop .grip{display:block;flex:none;height:24px;margin:0 22%;background:var(--panel);border:1px solid var(--rule);border-bottom:0;border-radius:12px 12px 0 0;cursor:ns-resize;touch-action:none;position:relative}
+.nr-shell.narrow.pop .grip::before{content:'';position:absolute;left:50%;top:9px;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:var(--muted)}
+.nr-shell.narrow.pop .figure iframe{flex:1;height:auto;min-height:0}
+.nr-shell.narrow.pop .boxes{z-index:7}
+/* Playing on a phone: the caption, kept to three lines, over the seek bar and Pause. */
+.nr-shell.narrow.playing .controls>:not(#play),.nr-shell.narrow.playing .credit{display:none}
+.nr-shell.narrow.playing .caption{font-size:13.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.nr-shell.narrow.playing .foot{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:6px 8px}
+.nr-shell.narrow.playing .caption{grid-column:1/-1}
+.nr-shell.narrow.playing .controls{padding:0}
+@media (prefers-reduced-motion:reduce){.box{transition:none}}
+
+/* A note's ⓘ: small, in the tag's colour, its text a hover or a click away. */
+.info{display:inline-grid;place-items:center;width:1.2em;height:1.2em;border:0;border-radius:50%;padding:0;margin:0 0 0 5px;vertical-align:.05em;background:var(--muted);color:var(--panel,#fff);font:600 .82em/1 Georgia,'Times New Roman',serif;cursor:pointer}.info:hover,.info[aria-expanded="true"]{background:var(--ink)}.info:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.note .more{display:block;margin-top:4px}.note .more[hidden],.note[hidden]{display:none}
