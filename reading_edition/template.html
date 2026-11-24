@@ -894,7 +894,9 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       checks[id] = { status: m.status, read_proof: !!m.read_proof, at: m.at, by: me, stale: m.current === false };
     }
     const banner = document.getElementById("previewBanner");
-    if (banner && PUB.banner) { banner.textContent = PUB.banner; banner.hidden = false; }
+    // A preview keeps its banner above every page. A release shows no banner: its label opens the review panel on
+    // the overview instead (labelLine).
+    if (banner && PUB.banner && PUB.mode !== "release") { banner.textContent = PUB.banner; banner.hidden = false; }
     document.title = C.title + (PUB.mode === "preview" ? " (preview)" : "");
   }
   // The public repository's host, which names its links where the working page says "in VS Code".
@@ -953,6 +955,12 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       stale ? h("div", { class: "stale-warn", role: "status" }, h("div", null, h("strong", null, "This mark was made against an earlier version of the item. "),
         "The text shown here has changed since; the mark does not yet count for this version.")) : null);
   }
+  // The release label (settings `label`) says where the edition's check stands. It opens the review panel on the
+  // overview, unless the panel's own text already says it.
+  function labelLine(already) {
+    const L = PUB && PUB.mode === "release" ? String(PUB.banner || "").replace(/\s+/g, " ").trim() : "";
+    return L && !String(already || "").replace(/\s+/g, " ").includes(L) ? h("p", { class: "release-label" }, h("strong", null, L)) : null;
+  }
   function pubSummaryPanel() {
     const ids = order, marks = ids.map((id) => [id, checks[id]]);
     const ok = marks.filter(([id, c]) => c && c.status === "checked" && !c.stale).length;
@@ -961,6 +969,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     const proof = marks.filter(([id, c]) => c && c.read_proof).length;
     const days = marks.filter(([id, c]) => c && c.at).map(([id, c]) => day(c.at)).sort();
     return h("section", { class: "panel" }, h("h3", { class: "sub" }, "What has been checked"),
+      labelLine(""),
       h("p", null, "Each item was read by " + PUB.reader.label + (PUB.reader.name ? " (" + PUB.reader.name + ")" : "") + " against the paper, as the page for the item shows. ",
         h("strong", null, String(ok)), " of " + ids.length + " items are marked checked against the text shown here",
         re ? ", " + re + " more were checked against an earlier version" : "", q ? ", " + q + " carry an open question" : "",
@@ -977,6 +986,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
   function reviewPanel() {
     const R = PUB.review, ext = reviewExternal();
     return h("section", { class: "panel", id: "review" }, h("h3", { class: "sub" }, R.title || "Review"),
+      labelLine(R.note),
       h("p", null, rich(R.note)),
       ext.length ? h("ul", { class: "plain" }, ext.map((e) => h("li", null, e.url ? h("a", { href: e.url, target: "_blank", rel: "noopener" }, e.by) : e.by,
         ", " + e.date, e.summary ? ". " + e.summary : ""))) : h("p", null, rich(R.external_none || "")),
@@ -2941,12 +2951,12 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     const vars = { theorems: nTheorems, examples: nExamples, items: order.length, sittings: D.sittings.length, sittings_word: numberWord(D.sittings.length), edition_commit: D.edition_commit || "",
       check_set: CS ? CS.items.length : order.length, reading_aids: CS ? CS.reading_aids : 0 };
     const cards = O.cards || [{ n: "{theorems}", l: "frozen theorems" }, { n: "{examples}", l: "defining equations" }, { n: "{items}", l: "items to check, in {sittings_word} sittings" }];
-    // The overview opens on its counts and a summary of the paper and its Lean; the check set has its own page, and the
-    // local page shows no review, playground or pin panels.
+    // The overview opens on its counts and a summary of the paper and its Lean, with no banner above them. The check set
+    // has its own page; the public overview also shows it, at the bottom. The local page shows no review, playground
+    // or pin panels.
     const S = O.summary;
     return [
       header("Overview", PUB ? (C.overview_title || "What this edition shows") : C.title, []),
-      PUB ? checkSetPanel(true) : null,
       h("div", { class: "cards" }, cards.map((c) => h("div", { class: "stat" }, h("div", { class: "n" }, fill(c.n, vars)), h("div", { class: "l" }, fill(c.l, vars))))),
       S ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, S.h || "The paper and its Lean"),
         h("div", { class: "prose" }, asList(S.p).map((t) => h("p", null, rich(fill(t, vars)))))) : null,
@@ -2967,7 +2977,8 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
         h("ol", { class: "plain" }, O.questions.map((q) => h("li", null, rich(q))))) : null,
       PUB ? pubProvenancePanel(vars) : [
         C.release_notice ? h("p", { class: "notice" }, fill(C.release_notice, vars)) : null,
-        h("p", { class: "notice" }, "Built with reading-edition " + (D.engine || "") + ".")]];
+        h("p", { class: "notice" }, "Built with reading-edition " + (D.engine || "") + ".")],
+      PUB ? checkSetPanel(true) : null];
   }
   function viewCheckSet() {
     return [header("Check set", "The check set", []), checkSetPanel()];

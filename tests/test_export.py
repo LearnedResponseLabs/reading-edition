@@ -543,3 +543,49 @@ def test_control_export_edits_that_do_not_match_once_stop_it(toy, settings, tmp_
     with pytest.raises(ex.ExportError, match=why):
         run(toy, tmp_path / "o", settings)
     assert not (tmp_path / "o").exists()
+
+
+def _overview(out):
+    """The public page's overview as a browser draws it: whether the banner shows, its text, the overview's top-level
+    blocks in order (class names) and the review panel's text."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    from reading_edition.snapshot import ARGS, find_browser
+    with sync_playwright() as p:
+        exe = find_browser()
+        try:
+            b = p.chromium.launch(executable_path=exe, headless=True, args=ARGS) if exe else p.chromium.launch()
+        except Exception as e:  # noqa: BLE001 - no usable browser on this machine
+            pytest.skip(f"no browser: {e}")
+        pg = b.new_page()
+        pg.goto((Path(out) / "index.html").as_uri())
+        pg.wait_for_selector("#view .cards")
+        got = pg.evaluate("""() => ({
+          banner: !document.getElementById("previewBanner").hidden, text: document.getElementById("previewBanner").textContent,
+          blocks: [...document.getElementById("view").children].map((c) => c.className),
+          review: [...document.querySelectorAll("#view section")].filter((s) => /What has been checked|Review/.test(s.querySelector("h3")?.textContent || "")).map((s) => s.innerText).join("\\n")})""")
+        b.close()
+    return got
+
+
+def test_a_release_overview_opens_on_its_counts_with_the_check_set_last_and_no_banner(toy, settings, tmp_path):
+    """The overview comes first, with no banner above it; the check set sits at the bottom; the release label opens
+    the review panel. A preview keeps its banner (the control below)."""
+    import yaml
+    cfg = yaml.safe_load((toy / "edition.yaml").read_text())
+    cfg["check_set"] = {"headlines": ["S02"]}
+    (toy / "edition.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    ledger(toy, skip=("UF-INJ",))
+    run(toy, tmp_path / "rel", dict(settings, label=PENDING), release=True)
+    got = _overview(tmp_path / "rel")
+    assert not got["banner"]
+    assert "cs-panel" in got["blocks"][-1] and not any("cs-panel" in c for c in got["blocks"][:-1])
+    assert got["blocks"].index("cards") < len(got["blocks"]) - 1
+    assert got["review"].count(PENDING) == 1
+
+
+def test_control_a_preview_keeps_its_banner(toy, settings, tmp_path):
+    ledger(toy, skip=("UF-INJ",))
+    run(toy, tmp_path / "pre", dict(settings, label=PENDING))
+    got = _overview(tmp_path / "pre")
+    assert got["banner"] and got["text"].startswith(PENDING + " Preview: this page is a preview")

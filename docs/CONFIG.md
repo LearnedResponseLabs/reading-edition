@@ -729,10 +729,12 @@ server and makes no request to one. The edition itself is only read: the build r
 - **Modes:** with `--release` the export is a release: the repository address must be given and `--paper-pdf` (the
   file the site serves) must be the pinned PDF. `--require-certified` is a release that also refuses unless
   `receipt.certify` passes. A release the ledger does not certify (a site may carry the latest version of an edition
-  before it is certified) needs `label` in the settings: one line, shown at the top of every page, saying where the
-  check stands. Without either flag the export is a preview (a banner on every page, `noindex`).
-- **Label** (`label`): a line at the top of every page in either mode, such as "Internally certified." or
-  "Internal certification pending."; in a preview the preview's own line follows it. It passes the text gate.
+  before it is certified) needs `label` in the settings: one line saying where the check stands, shown in the
+  overview's review panel. Without either flag the export is a preview (a banner on every page, `noindex`).
+- **Label** (`label`): one line, such as "Internally certified." or "Internal certification pending.". A release
+  shows no banner: the label opens the overview's review panel, unless the panel's note already says it. A preview
+  shows it in its banner at the top of every page, followed by the preview's own line. It passes the text gate.
+- **Overview order** (public page): the counts and summary come first; the check set is the last panel.
 - **Text gate:** every string and key of the data, then every file written, is checked for absolute and home paths,
   the edition's `receipt.internal` patterns, `vscode://`, `file://` and `api/…` addresses and, when `text_gate.site_gate`
   names the site's `site_gate.py`, its rules. A hit stops the export and is reported with its record. Audited records
