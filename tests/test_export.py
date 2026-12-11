@@ -595,6 +595,54 @@ def test_control_a_preview_keeps_its_banner(toy, settings, tmp_path):
     assert got["banner"] and got["text"].startswith(PENDING + " Preview: this page is a preview")
 
 
+UNPUBLISHED = "The Lean library of these statements is not published yet; this page shows each statement's checked text."
+
+
+def test_an_unpublished_library_is_released_with_its_files_named_not_linked(toy, settings, tmp_path):
+    """A library not yet published (2026-12-02): a release needs no address, and every Lean file the page cites is
+    named by its place in the library, with the reason, and linked nowhere."""
+    s = dict(settings, lean={"unpublished": UNPUBLISHED, "prefix_map": {"lean/": ""}})
+    r = ex.export(Edition(toy), tmp_path / "o", "author", s, require_certified=True)
+    D = data_of(tmp_path / "o")
+    assert r["mode"] == "release" and D["public"]["repo"] is None and D["public"]["unpublished"] == UNPUBLISHED
+    files = manifest_of(tmp_path / "o")["lean"]["files"]
+    assert files and {f["relation"] for f in files} == {"unpublished"} and all(f["sha256"] is None for f in files)
+    assert all(not f["path"].startswith("lean/") for f in files)
+    assert sorted(D["public"]["unlinked"]) == sorted(f["path"] for f in files)
+    text = tree_text(tmp_path / "o")
+    # the template's own code builds repository links (`/blob/`), but no address reaches the page to build one from
+    assert REPO_URL not in text and not re.search(r"https?://[^\s\"']*/blob/", text)
+
+
+def test_control_an_unpublished_library_with_an_address_or_a_tree_is_refused(toy, settings, tmp_path):
+    s = dict(settings, lean={"unpublished": UNPUBLISHED, "prefix_map": {"lean/": ""}})
+    with pytest.raises(ex.ExportError, match="no address"):
+        run(toy, tmp_path / "o", s, require_certified=True)
+    with pytest.raises(ex.ExportError, match="no tree"):
+        ex.export(Edition(toy), tmp_path / "o", "author", dict(s, lean=dict(s["lean"], tree=str(tmp_path / "tree"))))
+    assert not (tmp_path / "o").exists()
+    with pytest.raises(ex.ExportError, match="unpublished"):   # neither: a release still needs one or the other
+        ex.export(Edition(toy), tmp_path / "o", "author", settings, require_certified=True)
+
+
+def test_explore_code_takes_the_code_exemptions_and_nothing_else_does(toy, settings, tmp_path):
+    """`explore.code` (2026-12-02): the explorer's own scripts are gated as page code, so `code_exempt` applies to
+    them (a browser property such as `window.parent`); without it they are gated as text, and a glob that matches
+    nothing stops the export."""
+    explore_cfg(toy, public=True)
+    (toy / "app/app.js").write_text("window.parent.postMessage({kind: 'x'}, location.origin);\n")
+    s = dict(settings, text_gate={"internal": [r"\bpackets?\b", r"\bparent\b"], "code_exempt": [r"\bparent\b"]})
+    with pytest.raises(ex.ExportError, match="text gate"):
+        run(toy, tmp_path / "a", s)
+    cfg = (toy / "edition.yaml").read_text()
+    (toy / "edition.yaml").write_text(cfg.replace("  public: true\n", "  public: true\n  code: ['*.js']\n"))
+    run(toy, tmp_path / "b", s)
+    assert (tmp_path / "b/explore/app.js").is_file()
+    (toy / "edition.yaml").write_text(cfg.replace("  public: true\n", "  public: true\n  code: ['*.mjs']\n"))
+    with pytest.raises(ex.ExportError, match="matches no file"):
+        run(toy, tmp_path / "c", s)
+
+
 def test_public_page_carries_no_digest(toy, settings, tmp_path):
     """A public page shows no build panel and carries no digest of the Lean files or the paper's PDF, in its view or
     its data; EXPORT.json keeps them. (The anchors keep their passages' text digests, which no view shows.)"""

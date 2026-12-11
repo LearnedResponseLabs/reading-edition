@@ -78,6 +78,40 @@ Each is `{title, reading_aid_notice, pins, items: [...]}`. Item ids must be uniq
 The fingerprint of these items is the whole record without its location fields: line spans and a label's line, pages and page checks, file hashes and the record's own digest (`LOCATION_KEYS` in
 `build.py`), so a revision that only moves the paper leaves it unchanged.
 
+## edition/claims.json (an edition of proof claims)
+
+An edition of a paper with no formalization reads the paper's numbered results one at a time, each with the paper's
+own proof: a proof claim. Such an edition needs no `statements.json` and no `lean:` (the build reads an empty
+statements file when `data.statements` is unset and the claims file exists), but it needs the paper.
+
+`{title, about, pins: {key: {path, sha256, ...}}, counts, items: [...]}`, each item:
+
+`{id, label, kind, number, title, statement: {line_start, line_end, pages}, proofs: [{title, line_start, line_end,
+pages}], uses: [id], claims: [{row, status}]}`
+
+- `kind` is `theorem`, `proposition`, `lemma`, `corollary`, `conjecture`, `hypothesis` or `claim`. A conjecture or a
+  hypothesis has no proofs, and the page says so.
+- **Spans are checked at every build.** The statement span must open `\begin{<kind>}` and hold `\label{<label>}`; each
+  proof span must open `\begin{proof}` or a heading `\section{Proof…}` (or `\subsection`, `\subsubsection`). A
+  revision that moves the paper therefore fails the build until the spans are redone. Every id in `uses` must be an
+  item of the edition.
+- **Pins** are checked like the statements' pins; record the paper's TeX file, its PDF and anything else the records
+  come from. Extra keys in a pin (the paper's own path, a commit) are kept and not read.
+- `pages` ("10" or "10-11") are the printed pages. The crop step crops a claim span on those pages only (see
+  [CONFIG.md](CONFIG.md#crops-of-the-typeset-paper)), so get them from the printed text, not from SyncTeX alone.
+- `uses` are the items the statement and proofs cite, in order of first mention: the page lists them as "Results it
+  cites", and the reverse as "Results that cite it".
+- `claims` are rows of the paper's claims table that name the result, with their status, shown on the item.
+- `number` is the paper's number; ids should be the paper's labels (`thm:scale` → `thm-scale`), so a draft that
+  renumbers the paper keeps every mark on its result.
+
+**What the reader judges.** The fingerprint's parts are "the statement" (its text), "the proof" (or "proof 1",
+"proof 2", …: each proof's text) and "the item's record" (`id`, `label`, `kind`, `title`, `uses`). Locations, the
+number and the claims rows are left out, so a draft that only moves or renumbers results leaves the marks standing,
+and a status change in the claims table does not ask for a re-check. A formal bridge on the claim (`bridges` in
+[CONFIG.md](CONFIG.md#formal-bridges)) adds a part for each Lean declaration it shows. "I also read the proof" on a
+proof claim means the paper's proof.
+
 ## changelog.json
 
 `{"entries": [{id, at, items, text, commit, fp}]}`, written by `editions changelog`: what an editor changed, in which

@@ -122,7 +122,9 @@ def certify(ed, reviewer="author", read_proof=False):
     stale = sorted(item for (rev, item) in cli.stale_marks(ed) if rev == reviewer)
     questions = sorted({r["item"] for r in cli.classify(ed) if r["reviewer"] == reviewer and r["kind"] == "question"})
     unchecked = sorted(i for i in recs if (marks.get(i) or {}).get("status") != "checked")
-    statements = {s["id"] for s in ed.statements()["statements"]}
+    # "read the proof" is asked of every statement, and of every proof claim that has a proof (a conjecture has none)
+    statements = {s["id"] for s in ed.statements()["statements"]} | {x["id"] for x in ed.items_of("claims")
+                                                                      if x.get("proofs")}
     unread = sorted(i for i in statements if not (marks.get(i) or {}).get("read_proof")) if read_proof else []
     ledger = ed.reviewers().get(reviewer)
     ledger_sha = hashlib.sha256(Path(ledger).read_bytes()).hexdigest() if ledger and Path(ledger).exists() else None
@@ -327,6 +329,11 @@ def _item(kind, rec, data, pmap, ed=None):
         out = {"label": rec.get("title")}
         if rec.get("role") == "added":   # a statement the paper gained after the edition's data was audited
             kind = "added_statement"
+    elif kind == "claim":   # a paper's result read without a formal bridge: its statement and its proofs
+        paper = [_span(p) for p in [rec.get("statement") or {}] + list(rec.get("proofs") or [])]
+        lean = []
+        out = {"label": " ".join(x for x in (rec.get("kind", "").capitalize(), rec.get("number", "")) if x)
+               + (f" ({rec['title']})" if rec.get("title") else ""), "claim_kind": rec.get("kind")}
     else:
         paper = [_span(p) for p in rec.get("proved_in_paper") or []]
         lean = []
@@ -472,7 +479,7 @@ def receipt(ed, reviewer="author", reader_name=None, read_proof=False, now=None,
     stale = set(cert["stale"])
     kinds = [("statement", data.get("statements") or []), ("interface", data.get("interface") or []),
              ("hypothesis", data.get("hypotheses") or []), ("unformalized", data.get("unformalized") or []),
-             ("closing", data.get("closing") or [])]
+             ("closing", data.get("closing") or []), ("claim", data.get("claims") or [])]
     order = [i for s in data.get("sittings") or [] for i in s["items"]]
     rank = {i: n for n, i in enumerate(order)}
     items = []

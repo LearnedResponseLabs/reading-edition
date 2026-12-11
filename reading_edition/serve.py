@@ -88,7 +88,7 @@ def page_data(ed):
 
 def item_ids(data):
     ids = {s["id"] for s in data["statements"]}
-    for k in ("interface", "hypotheses", "unformalized", "closing"):
+    for k in ("interface", "hypotheses", "unformalized", "closing", "claims"):
         ids |= {x["id"] for x in data.get(k) or []}
     return ids
 

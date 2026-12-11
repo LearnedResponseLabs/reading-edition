@@ -314,6 +314,14 @@ class LeanTree:
         for f, why in self.unlinked.items():
             if not why:
                 raise ExportError(f"lean.unlinked {f}: a reason is required")
+        # A library not yet published (`lean.unpublished`, its reason): there is no repository, tag or tree to link, so
+        # every Lean file the page cites is named by its place in the library (after `prefix_map`), with this reason,
+        # and linked nowhere. The page still shows the checked text of each statement.
+        self.unpublished = " ".join(str(cfg.get("unpublished") or "").split()) or None
+        if self.unpublished:
+            extra = [k for k in ("tag", "tree", "map", "unlinked", "code_edits") if cfg.get(k)]
+            if extra:
+                raise ExportError("lean.unpublished: a library not yet published has no " + ", ".join(extra))
         # a published file whose code was edited for release (a renamed lemma), accepted only as reviewed: its
         # published SHA-256 and the reason; the spans the page cites from it must still have the checked code
         self.code_edits = {}
@@ -340,6 +348,10 @@ class LeanTree:
     def public_path(self, f):
         """(public path or None, unlinked name or None). A file the settings do not list as unlinked and the tree does
         not hold is a problem."""
+        if self.unpublished:
+            name = self.library_name(f)
+            self.unlinked.setdefault(name, self.unpublished)
+            return None, name
         for u in self.unlinked:
             if f == u or f.endswith("/" + u):
                 return None, u
@@ -353,6 +365,19 @@ class LeanTree:
         if pub is None or self.tree is None or not (self.tree / pub).is_file():
             raise KeyError(f"{f}: not in the published tree")
         return pub, None
+
+    def library_name(self, f):
+        """A file of a library not yet published, by its place in the library: `prefix_map` applied to its path from the
+        repository root, else its path from the edition's Lean root."""
+        rel = self.dev_rel(f)
+        for pre, to in self.prefix_map.items():
+            if rel.startswith(pre):
+                return to + rel[len(pre):]
+        p = (self.ed.root / rel).resolve()
+        try:
+            return p.relative_to(self.ed.lean_root.resolve()).as_posix()
+        except ValueError:
+            raise KeyError(f"{f}: outside the Lean root and every lean.prefix_map entry, so it has no name in the library")
 
     def tree_lines(self, pub):
         if pub not in self._lines:
@@ -878,12 +903,15 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
                     "the paper the page links is not the pinned one: its page numbers may not match")
         elif release and pdf_pin:
             problems.append("release mode needs --paper-pdf, the file the site serves, to show it is the pinned paper")
-        if release and not repo_url:
-            problems.append("release mode needs the Lean repository's address (--repo-url)")
         if ed.has_paper and not paper_url:
             problems.append("the settings give no address for the paper (paper.url)")
         # 5. the data
         tree = LeanTree(ed, lean_cfg)
+        if tree.unpublished and repo_url:
+            problems.append("lean.unpublished and a repository address: a library not yet published has no address")
+        elif release and not repo_url and not tree.unpublished:
+            problems.append("release mode needs the Lean repository's address (--repo-url), or lean.unpublished with its "
+                            "reason for a library not yet published")
         # the paper's source in the published tree: its lines are linked only when it is the pinned file, byte for byte
         paper_source = None
         src = (public.get("paper") or {}).get("source")
@@ -998,7 +1026,8 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
         files = [{"path": p, **{k: v for k, v in r.items() if k != "checked_sha256"},
                   "checked_sha256": r["checked_sha256"]} for p, r in sorted(tree.used.items())]
         if tree.unlinked:
-            files += [{"path": u, "sha256": None, "relation": "unlinked"} for u in tree.unlinked]
+            files += [{"path": u, "sha256": None, "relation": "unpublished" if tree.unpublished else "unlinked"}
+                      for u in tree.unlinked]
         built = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
         provenance = {"built": built, "certified": cert["certified"], "problems": cert["problems"],
                       "ledger_sha256": cert["ledger_sha256"], "paper": paper,
@@ -1010,10 +1039,11 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
             banner = ("Preview: this page is a preview of the public edition, built " + built + ". "
                       + ((public.get("banner") or {}).get("preview", "")) + " "
                       + ("" if cert["certified"] else f"The author's check is not complete ({n_checked} of {len(ids)} items). ")
-                      + ("" if repo_url else "The Lean repository's address is not set, so Lean files are named but not linked. ")
+                      + ("" if repo_url or tree.unpublished else "The Lean repository's address is not set, so Lean files are named but not linked. ")
                       ).strip()
         banner = " ".join(x for x in (label, banner) if x)   # the label first, in either mode
         D["public"].update({"banner": banner, "unlinked": sorted(tree.unlinked),
+                            "unpublished": tree.unpublished,
                             "repo": {"url": repo_url, "tag": tree.tag} if repo_url else None,
                             "paper_source": paper_source, "paper_inputs": paper_inputs})
         D["config"].setdefault("title", ed.title)
@@ -1043,9 +1073,17 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
         for f, rel in narrated_files if not (nx and nx.get("at") is not None) else ():
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(f, tmp / rel)
+        explore_code = set()
         if D.get("explore"):
             # the explorer's copy, as the build made it (explore.public; outside the review, like every reading aid)
             shutil.copytree(work / "page" / "explore", tmp / "explore")
+            # `explore.code`: globs (inside the explorer's folder) of its own scripts, gated as page code, as the
+            # narrations' `code` is; everything else of it, its data among it, is gated as text
+            for g in ed.get("explore", "code", default=None) or []:
+                got = {"explore/" + f.relative_to(tmp / "explore").as_posix() for f in (tmp / "explore").glob(g) if f.is_file()}
+                if not got:
+                    problems.append(f"explore.code {g}: matches no file of the explorer's copy")
+                explore_code |= got
         if not (tmp / "katex" / "LICENSE").is_file():
             problems.append("the KaTeX licence notice is missing from the export")
         manifest = {
@@ -1083,7 +1121,7 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
                 continue
             if rel.startswith("katex/"):
                 continue
-            hits += gate.file_hits(rel, p, code=rel in narrated_code)
+            hits += gate.file_hits(rel, p, code=rel in narrated_code or rel in explore_code)
             if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp") and sha_bytes(p.read_bytes()) in tp_hashes:
                 problems.append(f"{rel}: an image cropped from a cited paper")
         if nx and nx.get("at") is not None:   # served from `at`, not copied: gated where they are, as the copy would be

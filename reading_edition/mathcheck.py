@@ -155,7 +155,7 @@ def mathcheck(ed, typeset_files=None, out=None, browser=None):
     data = page_data(out_dir / "index.html")
     views = (["overview"] + [f"sitting-{s['n']}" for s in data.get("sittings") or []]
              + (["abbreviations"] if data.get("abbreviations") else [])
-             + [s["id"] for s in data["statements"]] + [x["id"] for k in ("interface", "hypotheses", "unformalized", "closing")
+             + [s["id"] for s in data["statements"]] + [x["id"] for k in ("interface", "hypotheses", "unformalized", "closing", "claims")
                                                          for x in data.get(k) or []])
     shown = collect(out_dir / "index.html", views, browser or ed.get("snapshot", "browser"))
     fields = data_strings(data)

@@ -29,6 +29,21 @@ def data(path):
     return json.loads(re.search(r'id="edition-data">(.*?)</script>', path.read_text(), re.S)[1])
 
 
+def test_a_sitting_with_no_narrated_item_carries_the_editions_line(narrated):
+    """`narrated.none` (2026-12-02): the line a sitting with no narrated item shows; left out, the data carry nothing."""
+    ed = Edition(narrated)
+    build(ed)
+    assert data(ed.page)["narrated"]["none"] == ""
+    cfg = narrated / "edition.yaml"
+    settings = yaml.safe_load(cfg.read_text())
+    settings["narrated"]["none"] = "Not narrated yet."
+    cfg.write_text(yaml.safe_dump(settings))
+    ed = Edition(narrated)
+    build(ed)
+    assert data(ed.page)["narrated"]["none"] == "Not narrated yet."
+    assert "D.narrated.none ?" in ed.page.read_text()   # the sitting view's use of it
+
+
 @pytest.mark.parametrize("inline", [True, False])
 def test_synthetic_narration_builds_inline_and_in_panel(narrated, inline):
     cfg = narrated / "edition.yaml"

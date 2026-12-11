@@ -233,6 +233,65 @@ def load_closing(ed, st):
     return out
 
 
+CLAIM_KINDS = ("theorem", "proposition", "lemma", "corollary", "conjecture", "hypothesis", "claim")
+
+
+def load_claims(ed):
+    """Proof claims (`data.claims`, default edition/claims.json): the numbered results of a paper read without a formal
+    bridge, each with its statement and its proofs as passages of the paper. An edition of proof claims is for a paper
+    with no formalization (docs/DATA.md, "claims.json"). Each statement passage must hold the result's \\label, and
+    each proof passage must open a proof environment or a heading that names it as a proof, so a revision that moves
+    the paper fails here until the spans are redone. The passages' text goes into the record, and so into its
+    fingerprint: for a proof claim the proof is what the reader judges."""
+    raw = ed.items_of("claims")
+    if not raw:
+        return []
+    if not ed.has_paper:
+        fail("claims: an edition of proof claims needs the paper")
+    tex = ed.paper_tex.read_text().splitlines()
+    ids = {x["id"] for x in raw}
+
+    def passage(iid, span, what):
+        a, b = span["line_start"], span["line_end"]
+        if not (1 <= a <= b <= len(tex)):
+            fail(f"{iid}: {what} lines {a}-{b} are outside the paper")
+        return {**span, "text": "\n".join(tex[a - 1:b])}
+
+    out = []
+    for x in raw:
+        iid = x["id"]
+        if x.get("kind") not in CLAIM_KINDS:
+            fail(f"{iid}: kind {x.get('kind')!r} is none of {', '.join(CLAIM_KINDS)}")
+        st = passage(iid, x["statement"], "statement")
+        first = st["text"].lstrip()
+        if not first.startswith("\\begin{" + x["kind"]) or "\\label{" + x["label"] + "}" not in st["text"]:
+            fail(f"{iid}: statement lines {st['line_start']}-{st['line_end']} do not open \\begin{{{x['kind']}}} "
+                 f"with \\label{{{x['label']}}}")
+        proofs = []
+        for p in x.get("proofs") or []:
+            q = passage(iid, p, "proof")
+            head = q["text"].lstrip()
+            # a proof environment, a "Proof of" subsection, or a subsection that opens "This subsection proves ..." (or "gives the
+            # proof of ...")
+            body = [ln for ln in head.splitlines()[1:] if ln.strip()]
+            proves = (re.match(r"\\(sub)*section\*?\{", head) and body
+                      and re.match(r"\s*This subsection (?:proves|gives the proof of)\b", body[0]))
+            if not (head.startswith("\\begin{proof}") or re.match(r"\\(sub)*section\*?\{Proof", head) or proves):
+                fail(f"{iid}: proof lines {q['line_start']}-{q['line_end']} open no proof")
+            proofs.append(q)
+        for u in x.get("uses") or []:
+            if u not in ids:
+                fail(f"{iid}: uses {u}, which is no claim of this edition")
+        out.append({**x, "statement": st, "proofs": proofs})
+    return out
+
+
+def claim_pins(ed):
+    """The claims file's pins ({key: {path, sha256}}), checked with the statements' pins."""
+    p = ed.data_path("claims", "edition/claims.json")
+    return json.loads(p.read_text()).get("pins", {}) if p.exists() else {}
+
+
 def place_added(sittings, closing):
     """Each added item goes into the sitting of the item it follows, right after it."""
     for x in closing:
@@ -293,11 +352,15 @@ def record_content(x):
     return x
 
 
-def fingerprints(st, definitions, others, bridges=None):
+def fingerprints(st, definitions, others, bridges=None, claims=(), written=None):
     """What a reviewer judges on each item: the frozen statement, the text of every definition it uses and each paper
     passage; for interface, hypothesis and unformalized items, the whole record without its location fields (line
-    spans, pages, file hashes); and the text of every declaration in the item's formal bridge. Never proofs, and not
-    the reading aids of statement items. A mark made against another fingerprint is stale."""
+    spans, pages, file hashes); and the text of every declaration in the item's formal bridge. Never Lean proofs, and
+    not the reading aids of statement items. A proof claim is the exception that judges a proof: its parts are the
+    statement's text, each proof's text and the rest of its record, without its locations, the paper's number for it
+    or its claims-table rows, so a draft that only moves or renumbers results leaves the marks standing; when a
+    bridge shows its Lean statement, that text; and its written statement (edition.yaml `written`), which the reader
+    compares with the Lean. A mark made against another fingerprint is stale."""
     def fh(x):
         return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
     bridged = (bridges or {}).get("items", {})
@@ -321,6 +384,19 @@ def fingerprints(st, definitions, others, bridges=None):
         out[s_["id"]] = {"fp": fh(parts), "parts": parts}
     for x in others:
         parts = add_bridge(x["id"], {"the item's record": fh(record_content(x))})
+        out[x["id"]] = {"fp": fh(parts), "parts": parts}
+    for x in claims:
+        parts = {"the statement": fh(x["statement"]["text"])}
+        for i, p in enumerate(x["proofs"]):
+            parts["the proof" if len(x["proofs"]) == 1 else f"proof {i + 1}"] = fh(p["text"])
+        # the rest of the record (id, label, kind, title, uses), without the paper's number, which a renumbering draft
+        # changes, or the claims-table rows, whose status is the author's registry and not what the reader judges
+        parts["the item's record"] = fh(record_content({k: v for k, v in x.items()
+                                                        if k not in ("statement", "proofs", "number", "claims")}))
+        parts = add_bridge(x["id"], parts)  # a Lean statement shown beside the result is judged with it
+        w = ((written or {}).get("items") or {}).get(x["id"])
+        if w:
+            parts["the written statement"] = fh(w["blocks"])
         out[x["id"]] = {"fp": fh(parts), "parts": parts}
     return out
 
@@ -373,6 +449,9 @@ def load_bridges(ed, known):
     br = ed.cfg.get("bridges")
     if not br:
         return None
+    if br.get("file"):  # the bridges in a JSON file of the edition (a generated bridge); keys in edition.yaml win
+        loaded = json.loads(ed.path(br["file"]).read_text())
+        br = {**loaded, **{k: v for k, v in br.items() if k != "file"}}
     pins = br.get("pins") or {}
     files = {}
 
@@ -401,16 +480,75 @@ def load_bridges(ed, known):
                 if got is None:
                     fail(f"{iid}: no declaration {name} in {b['file']}")
                 text = got[2]
-                if b["role"] == "theorem" and ":= by" in text:
-                    text = text[:text.index(":= by")].rstrip()  # the statement only: fingerprints never cover proofs
+                if b["role"] == "theorem":  # the statement only: fingerprints never cover proofs
+                    for sep in (":= by", ":= sorry"):  # a proof, or a frozen challenge's placeholder
+                        if sep in text:
+                            text = text[:text.index(sep)].rstrip()
+                            break
                 decls.append({"name": name, "file": b["file"], "line_start": got[0], "line_end": got[1], "text": text})
-            out.append({"role": b["role"], "label": b.get("label"), "note": b.get("note"), "decls": decls})
+            if b.get("pair") and (b["role"] != "transcription" or len(decls) != 1 or b.get("group")):
+                fail(f"{iid}: the block shown beside the written statement (`pair`) is one transcribed declaration")
+            out.append({"role": b["role"], "label": b.get("label"), "note": b.get("note"), "group": b.get("group"),
+                        "pair": bool(b.get("pair")), "decls": decls})
+        if sum(1 for b in out if b["pair"]) > 1:
+            fail(f"{iid}: more than one bridge block is marked `pair`")
         items[iid] = out
     status = {k: v for k, v in (br.get("status") or {}).items() if not ed.out_of_scope(k)}
     for iid in status:
         if iid not in known:
             fail(f"bridge status for unknown item {iid}")
-    return {"title": br.get("title", "Formal bridge"), "intro": br.get("intro", ""), "items": items, "status": status}
+    return {"title": br.get("title", "Formal bridge"), "intro": br.get("intro", ""), "pair_tag": br.get("pair_tag"),
+            "more": br.get("more"), "items": items, "status": status}
+
+
+def load_written(ed, claim_ids):
+    """Written statements of proof claims (edition.yaml `written: {file}`): each result's statement set for the page,
+    drawn beside its Lean statement in the narration player's serif. A JSON file of the edition gives `note` and
+    `items: {id: {tag, blocks}}`; a block is `{"p": segments}`, `{"display": tex, "tag"?}` or
+    `{"list": [{"label", "blocks"}]}`, and a segment `["t", text]`, `["m", tex]` or `["em", segments]`. The producer sets
+    them from the paper's source and checks them; the build checks their shape and that each names a claim."""
+    w = ed.cfg.get("written")
+    if not w:
+        return None
+    data = json.loads(ed.path(w["file"]).read_text()) if w.get("file") else {}
+    data = {**data, **{k: v for k, v in w.items() if k != "file"}}
+
+    def segs(ss, iid):
+        if not isinstance(ss, list):
+            fail(f"written {iid}: segments are a list")
+        for sg in ss:
+            if not (isinstance(sg, list) and len(sg) == 2 and sg[0] in ("t", "m", "em")):
+                fail(f"written {iid}: a segment is [\"t\"|\"m\"|\"em\", value]")
+            if sg[0] == "em":
+                segs(sg[1], iid)
+            elif not isinstance(sg[1], str):
+                fail(f"written {iid}: a text or mathematics segment is a string")
+
+    def blocks(bs, iid):
+        if not isinstance(bs, list) or not bs:
+            fail(f"written {iid}: blocks are a nonempty list")
+        for b in bs:
+            if "p" in b:
+                segs(b["p"], iid)
+            elif "display" in b:
+                if not isinstance(b["display"], str):
+                    fail(f"written {iid}: a display is a string")
+            elif "list" in b:
+                for it in b["list"]:
+                    if not isinstance(it.get("label"), str):
+                        fail(f"written {iid}: a list item has a label")
+                    blocks(it.get("blocks"), iid)
+            else:
+                fail(f"written {iid}: a block is a paragraph, a display or a list")
+    items = {}
+    for iid, x in (data.get("items") or {}).items():
+        if ed.out_of_scope(iid):
+            continue
+        if iid not in claim_ids:
+            fail(f"written statement for {iid}, which is no proof claim")
+        blocks(x.get("blocks"), iid)
+        items[iid] = {"tag": x.get("tag") or "Written statement", "blocks": x["blocks"]}
+    return {"note": data.get("note", ""), "items": items}
 
 
 DECL_RE = re.compile(r"^ ?(?:@\[[^\]]*\]\s*)?(?:private |protected )?(?:theorem|lemma) ([^\s(:\[{]+)")
@@ -840,7 +978,7 @@ def load_narrated(ed, known, out_dir):
         # one after a rebuild.
         inline = {"player": "narrated/" + player.relative_to(base).as_posix() + "?v=" + digest.hexdigest()[:12],
                   "items": None if only is None else [i for i in only if i in items]}
-    return {"title": nr.get("title", "Narrated"), "intro": nr.get("intro", ""), "items": items, "files": n,
+    return {"title": nr.get("title", "Narrated"), "intro": nr.get("intro", ""), "none": nr.get("none", ""), "items": items, "files": n,
             "sha256": digest.hexdigest(), "inline": inline}
 
 
@@ -1470,7 +1608,7 @@ def engine_commit():
 PAGE_KEYS = ["subtitle_html", "lean_name_prefix", "display_strip_prefix", "pin_strip_prefix", "repo_relative_prefixes",
              "edition_relative_prefixes", "definitions_label", "readable_file", "comparator_labels", "sources_panel_title",
              "interface_published_field", "answer_label", "storage_key", "overview", "semantic_intro", "release_notice",
-             "placeholder_note", "math", "library_source_pattern", "conclusion", "added", "main_results", "sittings_heading"]
+             "placeholder_note", "math", "library_source_pattern", "conclusion", "added", "claims_kicker", "main_results", "sittings_heading"]
 
 
 # Never prose: these parts of the page data, and fields anywhere holding identifiers, paths, code, quotations (the key
@@ -1580,11 +1718,13 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
     editions it does not own."""
     st = ed.statements()
     check_pins(ed, st)
+    check_pins(ed, {"pins": claim_pins(ed)})
     definitions = load_definitions(ed, st)
     if check_only:
         print("PINS OK")
         return
     interface, hypotheses, unformalized = ed.items_of("interface"), ed.items_of("hypotheses"), ed.items_of("unformalized")
+    claims = load_claims(ed)
     ed.check_scope()
     check_input_anchors(ed, st)
     for s_ in st["statements"]:
@@ -1598,7 +1738,8 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
     place_added(sittings, closing)
     if any(x.get("role") != "added" for x in closing):
         sittings.append(closing_sitting(ed, sittings, closing))
-    all_ids = [s["id"] for s in st["statements"]] + [i["id"] for i in interface + hypotheses + unformalized + closing]
+    all_ids = [s["id"] for s in st["statements"]] + [i["id"] for i in interface + hypotheses + unformalized + closing
+                                                     + claims]
     placed = [i for s in sittings for i in s["items"]]
     missing = sorted(set(all_ids) - set(placed))
     if missing:
@@ -1626,6 +1767,7 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
     framing = load_framing(ed, st)
     classes = theorem_classes(ed, st)
     bridges = load_bridges(ed, known)
+    written = load_written(ed, {x["id"] for x in claims})
     data = {
         "engine": __version__ + engine_commit(),
         "config": page_config(ed, known),
@@ -1642,8 +1784,9 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
         "hypotheses": hypotheses,
         "unformalized": unformalized,
         "parent_notes": notes,
-        "fingerprints": fingerprints(st, definitions, interface + hypotheses + unformalized + closing, bridges),
+        "fingerprints": fingerprints(st, definitions, interface + hypotheses + unformalized + closing, bridges, claims, written),
         "closing": closing,
+        "claims": claims,
         "sources": {k: {kk: v[kk] for kk in ("key", "url", "short")} for k, v in ed.sources().items()},
         "paper_names": paper_names(ed),
         "sittings": sittings,
@@ -1672,6 +1815,7 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
         "source_crops": load_source_crops(ed, known),
         "local_papers": load_local_papers(ed, out_dir),
         "bridges": bridges,
+        "written": written,
     }
     # The check set (edition.yaml `check_set`): an unknown id or a malformed closure file fails the build; a closure
     # that is not current, or a definition list that is not the closure, is shown on the page and refused by

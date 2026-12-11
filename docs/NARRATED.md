@@ -53,7 +53,7 @@ of nonempty declaration-name strings. This list orders engine comparison rows, n
 
 Leave `inline` out for panel-only narration. With `inline`, omitting its `items` list selects all eligible narrated
 items (`inline: true` selects them all, with the placed player). `inline.player` names another player inside the
-copied folders; with `player.at`, it defaults to the engine's. `NI.has()` restricts inline rendering to statement, interface and hypothesis items; other item types retain
+copied folders; with `player.at`, it defaults to the engine's. `NI.has()` restricts inline rendering to statement, interface, hypothesis and proof-claim items; other item types retain
 the panel. An explicitly selected item must have a narrated page.
 
 ## Panel page and message protocol

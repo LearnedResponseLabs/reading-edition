@@ -17,7 +17,7 @@ from reading_edition.snapshot import find_browser  # noqa: E402
 url = sys.argv[1]
 html = urllib.request.urlopen(url).read().decode()
 D = json.loads(re.search(r'id="edition-data">(.*?)</script>', html, re.S).group(1))
-ids = [s["id"] for s in D["statements"]] + [x["id"] for k in ("interface", "hypotheses", "unformalized", "closing") for x in D.get(k) or []]
+ids = [s["id"] for s in D["statements"]] + [x["id"] for k in ("interface", "hypotheses", "unformalized", "closing", "claims") for x in D.get(k) or []]
 ids += ["overview", "abbreviations"] + ["sitting-%d" % s["n"] for s in D["sittings"]]
 bad = []
 with sync_playwright() as p:

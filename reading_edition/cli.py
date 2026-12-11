@@ -119,13 +119,13 @@ def records(ed):
     if d:
         for s in d.get("statements", []):
             recs[s["id"]] = s
-        for k in ("interface", "hypotheses", "unformalized", "closing"):
+        for k in ("interface", "hypotheses", "unformalized", "closing", "claims"):
             for x in d.get(k, []):
                 recs[x["id"]] = x
         return recs
     for s in ed.statements()["statements"]:
         recs[s["id"]] = s
-    for k in ("interface", "hypotheses", "unformalized"):
+    for k in ("interface", "hypotheses", "unformalized", "claims"):
         for x in ed.items_of(k):
             recs[x["id"]] = x
     from .build import load_closing

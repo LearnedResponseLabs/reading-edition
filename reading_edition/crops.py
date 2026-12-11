@@ -122,6 +122,40 @@ def parse_synctex(inputs=None, input_lines=None):
     main_tag = None
     page = None
     stack = []
+    # TeX ships a page out while reading some line, and the output routine's material (the running head, the page's
+    # frame) carries that line's tag; a span holding that line would stretch its crop over the head (a lemma whose
+    # statement crosses the page break, cropped from the running head down). So on each page the shipping line's
+    # records are held back, and kept only where they lie within the band of the page's other lines: its own text, at
+    # the foot of the page since the page was shipped while that line ran on to the next, stays (up to two lines below
+    # the band), and the head, about 12 bp above the text block, goes (2 bp of slack above). A page with no other line
+    # keeps them all.
+    ship, held, band = None, [], None
+    ABOVE_BP, BELOW_BP = 2.0, 24.0
+
+    def put(tag, line, rec_):
+        if tag == main_tag:
+            lines[line].append(rec_)
+        elif tag in tags:
+            if inputs is not None:
+                inputs.setdefault(tags[tag], []).append(rec_)
+            if input_lines is not None:
+                input_lines.setdefault(tags[tag], defaultdict(list))[line].append(rec_)
+
+    def add(tag, line, rec_):
+        nonlocal band
+        if (tag, line) == ship:
+            held.append((tag, line, rec_))
+            return
+        if tag == main_tag:   # the band is the paper's own text; a class file's records (a head) never widen it
+            band = (min(band[0], rec_[1]), max(band[1], rec_[2])) if band else (rec_[1], rec_[2])
+        put(tag, line, rec_)
+
+    def flush():
+        for tag, line, rec_ in held:
+            if band is None or (rec_[1] >= band[0] - ABOVE_BP and rec_[2] <= band[1] + BELOW_BP):
+                put(tag, line, rec_)
+        held.clear()
+
     rec = re.compile(r"^([\[\(hxkg$])(\d+),(\d+):(-?\d+),(-?\d+)(?::(-?\d+),(-?\d+),(-?\d+))?")
     with gzip.open(WORK / (JOB + ".synctex.gz"), "rt") as f:
         for raw in f:
@@ -133,9 +167,9 @@ def parse_synctex(inputs=None, input_lines=None):
                     main_tag = int(tag)
                 continue
             if s.startswith("{"):
-                page = int(s[1:]); stack = []; continue
+                page = int(s[1:]); stack = []; ship, band = None, None; continue
             if s.startswith("}"):
-                page = None; continue
+                flush(); page = None; continue
             if s in (")", "]"):
                 if stack:
                     stack.pop()
@@ -144,18 +178,14 @@ def parse_synctex(inputs=None, input_lines=None):
             if not m or page is None:
                 continue
             kind, tag, line, h, v = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))
+            if ship is None:
+                ship = (tag, line)
             W, H, Dp = (int(m.group(6)), int(m.group(7)), int(m.group(8))) if m.group(6) else (None, None, None)
             if kind in "[(":
                 box = (kind, v / SP_PER_BP - (H or 0) / SP_PER_BP, v / SP_PER_BP + (Dp or 0) / SP_PER_BP)
                 stack.append(box)
-                if kind == "(" and (H or Dp):
-                    if tag == main_tag:
-                        lines[line].append((page, box[1], box[2]))
-                    elif tag in tags:
-                        if inputs is not None:
-                            inputs.setdefault(tags[tag], []).append((page, box[1], box[2]))
-                        if input_lines is not None:
-                            input_lines.setdefault(tags[tag], defaultdict(list))[line].append((page, box[1], box[2]))
+                if kind == "(" and (H or Dp) and (tag == main_tag or tag in tags):
+                    add(tag, line, (page, box[1], box[2]))
                 continue
             if tag != main_tag and ((inputs is None and input_lines is None) or tag not in tags):
                 continue
@@ -165,13 +195,7 @@ def parse_synctex(inputs=None, input_lines=None):
             else:
                 y = v / SP_PER_BP
                 rec_ = (page, y - 9, y + 3)
-            if tag == main_tag:
-                lines[line].append(rec_)
-            else:
-                if inputs is not None:
-                    inputs.setdefault(tags[tag], []).append(rec_)
-                if input_lines is not None:
-                    input_lines.setdefault(tags[tag], defaultdict(list))[line].append(rec_)
+            add(tag, line, rec_)
     return lines
 
 
@@ -289,6 +313,17 @@ def main(argv=None):
     for A in (ED.cfg.get("page") or {}).get("added") or []:
         for p in A.get("paper") or []:
             spans.add(tuple(p["lines"]))
+    # and the proof claims' statements and proofs (data.claims). Their records give the printed pages, checked against
+    # the printed headings, and a claim span is cropped on those pages only: SyncTeX files a section heading set just
+    # before a result under the result's first line, and vertical glue at a page break with the page before, which
+    # would add a crop of the heading or a sliver of the previous page's last line.
+    pages_of = {}
+    for x in ED.items_of("claims"):
+        for p in [x["statement"]] + list(x.get("proofs") or []):
+            spans.add((p["line_start"], p["line_end"]))
+            if p.get("pages"):
+                a, *b = [int(v) for v in str(p["pages"]).split("-")]
+                pages_of[(p["line_start"], p["line_end"])] = set(range(a, (b[0] if b else a) + 1))
     # the paper's own figures (float environments), shown beside the items they illustrate
     for label, (f1, f2) in FIGURES.items():
         assert "\\label{" + label + "}" in "\n".join(tex[f1 - 1:f2]), label
@@ -296,7 +331,7 @@ def main(argv=None):
     if OUTDIR.exists():
         shutil.rmtree(OUTDIR)
     OUTDIR.mkdir(parents=True)
-    out, weak = crop_spans(spans, lines, inputs, tex, pw, ph)
+    out, weak = crop_spans(spans, lines, inputs, tex, pw, ph, pages_of=pages_of)
     for rel, sp in sorted(by_input.items()):
         o, w = crop_spans(sp, lines_of_input(input_lines, rel), inputs, (PAPER / rel).read_text().splitlines(), pw, ph,
                           prefix=re.sub(r"[^A-Za-z0-9]+", "_", rel) + "-", key_prefix=rel + ":")
@@ -318,8 +353,10 @@ def report(out, weak):
         print(f"word match: min {min(ms)}, spans without prose words {sum(1 for v in out.values() if v['word_match'] is None)}")
 
 
-def crop_spans(spans, lines, inputs, tex, pw, ph, prefix="", key_prefix=""):
-    """Crop each line span from the tracked PDF into OUTDIR. Returns ({key: record}, weak spans)."""
+def crop_spans(spans, lines, inputs, tex, pw, ph, prefix="", key_prefix="", pages_of=None):
+    """Crop each line span from the tracked PDF into OUTDIR. Returns ({key: record}, weak spans). `pages_of` maps a
+    span to the pages it is known to print on (a proof claim's record): it is cropped on those only, and a first or last
+    known page with nothing to crop makes the span weak (an interior one may be a page of floats)."""
     left, right = MARGIN - 10, pw - MARGIN + 10
     out, weak = {}, []
     for (l1, l2) in sorted(spans):
@@ -359,6 +396,11 @@ def crop_spans(spans, lines, inputs, tex, pw, ph, prefix="", key_prefix=""):
                 per_page[p] = inside
             else:
                 del per_page[p]
+        known = (pages_of or {}).get((l1, l2))
+        if known:
+            for p in list(per_page):
+                if p not in known:
+                    del per_page[p]
         crops = []
         for p in sorted(per_page):
             top = max(0.0, min(t for t, _ in per_page[p]) - PAD)
@@ -380,7 +422,12 @@ def crop_spans(spans, lines, inputs, tex, pw, ph, prefix="", key_prefix=""):
         key = f"{key_prefix}L{l1}-{l2}"
         out[key] = {"line_start": l1, "line_end": l2, "whole_display": whole_display, "pages": [c["page"] for c in crops],
                     "files": [c["file"] for c in crops], "word_match": None if ratio is None else round(ratio, 3)}
-        if not crops or (ratio is not None and len(words) >= 4 and ratio < 0.8):
+        # A known range's first and last pages must each have a crop, and no crop may fall outside it. An interior page
+        # may have none: a page of floats inside the span (a figure page between a proof's two pages) prints none of its
+        # lines; the word match above still requires the span's words in the crops.
+        got = {c["page"] for c in crops}
+        off_range = known and (not got <= known or min(known) not in got or max(known) not in got)
+        if not crops or (ratio is not None and len(words) >= 4 and ratio < 0.8) or off_range:
             weak.append((key, ratio, len(words), [c["page"] for c in crops]))
     return out, weak
 

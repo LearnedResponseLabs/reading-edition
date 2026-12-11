@@ -109,7 +109,7 @@ def records(data):
     for s in data.get("statements") or []:
         out[s["id"]] = ("statement", s)
     for kind, key in (("interface", "interface"), ("hypothesis", "hypotheses"), ("unformalized", "unformalized"),
-                      ("closing", "closing")):
+                      ("closing", "closing"), ("claim", "claims")):
         for x in data.get(key) or []:
             out[x["id"]] = (kind, x)
     return out

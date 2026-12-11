@@ -73,8 +73,16 @@ class Edition:
     def data_path(self, key, default):
         return self.path(self.get("data", key, default=default))
 
+    def _statements_file(self):
+        """The statements data, or none at all for an edition of proof claims with no statements file (a paper with
+        no formalization reads its results as `claims`)."""
+        p = self.data_path("statements", "edition/statements.json")
+        if not p.exists() and self.get("data", "statements") is None and self.data_path("claims", "edition/claims.json").exists():
+            return {"statements": [], "anchors": {}, "pins": {}}
+        return json.loads(p.read_text())
+
     def statements(self):
-        st = json.loads(self.data_path("statements", "edition/statements.json").read_text())
+        st = self._statements_file()
         if self.scope():
             self._seen.update(s["id"] for s in st["statements"])
             st["statements"] = [s for s in st["statements"] if not self.out_of_scope(s["id"])]
@@ -82,7 +90,7 @@ class Edition:
 
     def whole_statements(self):
         """Every statement of the data set, in or out of this edition's scope."""
-        return json.loads(self.data_path("statements", "edition/statements.json").read_text())["statements"]
+        return self._statements_file()["statements"]
 
     def items_of(self, key):
         p = self.data_path(key, f"edition/{key}.json")

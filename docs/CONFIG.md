@@ -20,6 +20,7 @@ directory. Absolute paths work everywhere. `editions init DIR` writes a commente
 |---|---|
 | `paper.dir`, `paper.tex` | the paper's directory and TeX file (default `main.tex`) |
 | (no `paper:`) | an edition of a Lean library with no paper of its own: each statement faces the published results it formalizes (`published` in [DATA.md](DATA.md)); there are no crops or PDF links |
+| (no `lean:`) | an edition of proof claims: a paper with no formalization, read one numbered result at a time with the paper's proof (`data.claims`; [DATA.md](DATA.md#editionclaimsjson-an-edition-of-proof-claims)) |
 | `paper.pdf` | the tracked PDF (optional). With it the page shows typeset crops and PDF links. |
 | `paper.pdf_pin` | the key of the PDF's pin in `statements.json`; the build fails if the PDF differs |
 | `lean.root` | the Lean project. Definition files (`statements.json` → `definitions`) and proofs are relative to it. |
@@ -28,7 +29,7 @@ directory. Absolute paths work everywhere. `editions init DIR` writes a commente
 
 ## Data
 
-`data.statements`, `data.interface`, `data.hypotheses`, `data.unformalized` (defaults `edition/<name>.json`),
+`data.statements`, `data.interface`, `data.hypotheses`, `data.unformalized`, `data.claims` (defaults `edition/<name>.json`),
 `data.reading_order` (`READING_ORDER.md`), `data.notes` (`notes.json`, the answers to reviewers' notes),
 `data.explanations` (`explanations.json`, plain-language explanations; see [DATA.md](DATA.md)), `data.changelog` (`changelog.json`, what editors changed; see [LEDGER.md](LEDGER.md)) and
 `data.abbreviations` (`{file, until}`: the head of a Lean file shown as "the readable abbreviations") and
@@ -182,6 +183,12 @@ Handles are lower-case letters, digits, `-` and `_`. Use handles, not names, in 
 `editions rebuild ED --crops` rebuilds the paper with SyncTeX in `crops.work` (default `out/synctex`). It requires the
 rebuild's text layer to equal the tracked PDF's, then crops every quoted passage from the tracked PDF.
 
+Two SyncTeX habits are corrected. TeX ships a page out while reading some line, and the running head carries that
+line, so on each page the shipping line's records count only within the band of the page's other lines (two lines of
+slack below, none above). And a proof claim's statement and proofs are cropped on the pages their record gives, and
+fail the crop step if one of those pages has nothing to crop: SyncTeX files a section heading set just before a result
+under the result's first line, and vertical glue at a page break with the page before.
+
 | Key | Default | |
 |---|---|---|
 | `crops.copy` | `[figures]` | files and directories copied beside the TeX file for the rebuild |
@@ -254,6 +261,31 @@ bridges:
 - **The text of every bridge declaration is part of the item's fingerprint.** Adding or changing a bridge makes earlier
   marks on that item stale, so reviewers re-confirm what they are now asked to check.
 - **An unformalized step with a status** is headed "Formalized since" its date.
+- **A theorem block of a frozen challenge** shows its statement up to `:= sorry`, as a proved one shows it up to
+  `:= by`.
+- **Folded blocks.** Consecutive blocks with the same `group` (a string) are shown in one closed section headed by it,
+  for example the definitions a statement uses, one block each with its own label.
+- **From a file.** `bridges: {file: edition/lean_bridge.json}` reads the same keys (`title`, `intro`, `items`, `status`,
+  `pins`) from a JSON file of the edition, for a bridge a script generates; keys also given in `edition.yaml` win.
+- **On a proof claim** (an edition of `claims`), the paper's statement faces the bridge, as a statement item's faces
+  its Lean statement, and the bridge's `title` heads the Lean side (default "In Lean"). Its text joins the claim's
+  fingerprint, as on any item. A status is shown above the facing pages.
+- **A claim's written statement beside its Lean statement.** Mark one transcription block of a claim, with one
+  declaration and no `group`, `pair: true`, and give the claim a written statement (`written`, below). The page then
+  shows, as a narrated comparison does: the written statement in the narration player's serif beside that declaration
+  (its doc comment left out, the line range from the shown text on, its `note` behind an ⓘ), headed by `pair_tag`
+  (default "Lean · the Lean statement"); then the paper's statement as typeset; then the rest of the bridge folded in
+  one section (`more`, or a summary naming what it holds). A narrated claim shows its narration in place of the pair.
+
+## Written statements of proof claims
+
+`written: {file: edition/written.json}` gives proof claims a written statement set for the page: the statement in
+the paper's words, from its source, which a reader compares with the Lean statement. The file has `note` (behind the
+ⓘ beside each tag) and `items: {ID: {tag, blocks}}`. A block is `{"p": segments}`, `{"display": TEX, "tag": "(4.1)"}`
+or `{"list": [{"label": "(a)", "blocks": [...]}]}`; a segment is `["t", text]`, `["m", TEX]` (inline KaTeX) or
+`["em", segments]`. The producer sets and checks the text (for example, a script of the edition's own that checks words and
+mathematics against the source by a second route); the build checks the shape, refuses an id that is not a proof
+claim, and adds the blocks to the claim's fingerprint.
 
 ## Related material (exposition videos, notes, pages)
 
@@ -341,7 +373,8 @@ explore:
   missing entry.
 - **Outside the fingerprints.** A new version of the app never makes a mark stale.
 - **Public pages** leave the explorer out unless `public: true`. The copy is then exported and passes the same text
-  gate as every other file.
+  gate as every other file. `code` lists globs (inside the explorer's folder) of its own scripts, gated as the page's
+  own code is, so the settings' `code_exempt` patterns apply to them; a glob that matches nothing stops the export.
 
 
 ## Narrated comparisons (`narrated`)
@@ -357,6 +390,7 @@ panel on the right of the page, the page staying beside it with its contents and
 narrated:
   title: Narrated comparison
   intro: One line on the sitting page; it takes $…$.
+  none: One line on a sitting with no narrated item (optional; left out, such a sitting shows nothing).
   copy:                           # relative to root; each copied to narrated/<the same path> on every build
   - exposition/browser_lectures   # the pages, their shared player and voice
   - exposition/viewer             # anything the pages link to by a relative path, such as an explainer they embed
@@ -381,7 +415,7 @@ narrated:
   chose one track (the comparison alone, say) keeps it. "Wait for my check" holds until the item is marked checked,
   with "Go on anyway". Only messages from the panel's own frame, at the page's origin, count.
 - **On a sitting.** A panel lists the sitting's narrated items, with "Play the sitting" (`play=all`) and
-  "Comparisons only" (`play=compare`).
+  "Comparisons only" (`play=compare`). A sitting with none shows `none` under the same title, when it is given.
 - **The copy.** Files matching `include` (default: the explorer's, plus opus, ogg and mp3) and not `exclude` (the
   explorer's, plus `*.md`) are copied, keeping their paths under root, so a page's relative links to a shared player
   or an explainer hold. The data carry the copy's file count and SHA-256.
@@ -555,8 +589,9 @@ opened. A caption names the edition, the item, the time, the reviewer and the en
 | `storage_key` | the browser key that remembers the last item |
 | `semantic_intro`, `release_notice` | texts on the overview |
 | `placeholder_note` | the note under a frozen statement whose text contains `sorry` (the challenge's placeholder); a default explains that the proof is separate and checked by the Comparator |
+| `claims_kicker` | the label above a proof claim's title (default "Proof claim") |
 | `math` | `titles: auto` (default), `explicit` or `off`: how item titles, side-list labels, sitting titles and the text of unformalized items are typeset (KaTeX, shipped with the engine and copied beside the page, so it works offline). `$…$` is typeset as written. With `auto`, a word is also typeset when it has `^`, braces with `_`, only one-character subscripts (`s_p`, `M_N`), or a form like `5p+1` or `n-1`; Greek names inside it (`theta_j`) become symbols and longer names before a sub- or superscript (`Gr_{>0}`) upright. Lean names (`wedge_line_rigid`, `lemma_16_2`) and theorem labels stay as written. |
-| `overview` | `cards: [{n, l}]`, `summary: {h, p}` (the paragraphs under the counts: what the paper is, how much of it Lean covers, and how the Lean is built; `h` defaults to "The paper and its Lean"), `sections: [{h, p}]`, `local_note`, `questions_title`, `questions`. Texts take `{theorems}`, `{examples}`, `{items}`, `{sittings}`, `{sittings_word}` and `{edition_commit}`, and `[[ID]]` becomes a link to that item. `papers`: the table of papers (below), `false` to hide it, `true` to show it, or `{title, intro, library}` to set its heading, its first paragraph and the name of the library's group |
+| `overview` | `cards: [{n, l}]`, `summary: {h, p}` (the paragraphs under the counts: what the paper is, how much of it Lean covers, and how the Lean is built; `h` defaults to "The paper and its Lean", or "The paper" in an edition of proof claims), `sections: [{h, p}]`, `local_note`, `questions_title`, `questions`. Texts take `{theorems}`, `{examples}`, `{items}`, `{sittings}`, `{sittings_word}` and `{edition_commit}`, and `[[ID]]` becomes a link to that item. `papers`: the table of papers (below), `false` to hide it, `true` to show it, or `{title, intro, library}` to set its heading, its first paragraph and the name of the library's group |
 
 Unknown keys under `page:` fail the build.
 
@@ -720,14 +755,18 @@ server and makes no request to one. The edition itself is only read: the build r
   unchanged line. A file the tree does not hold, or a declaration it cannot place, stops the export, unless the file is
   listed in `lean.unlinked` with a reason (it is then named, not linked). Each published file is compared with the
   copy the marks were made against: identical, or the same code with other comments (`comments_only`), else refused.
+- **A library not yet published** (`lean.unpublished`, one line giving the reason): no repository, tag or tree. Every
+  Lean file the page cites is named by its place in the library (`prefix_map`, else its path from `lean.root`), shown
+  with the reason and linked nowhere; the page still shows each statement's checked text. The setting refuses `tag`,
+  `tree`, `map`, `unlinked`, `code_edits` and a repository address beside it.
 - **A review note instead of the marks** (`review`): the page then carries no mark, date, count, reviewer or ledger hash. Its overview
   shows `review.note`, then the external reviews listed in `review.external` (`by`, `date`, optional `summary` and
   `url`) or, while there are none, `review.external_none`. The sidebar shows `review.short` (default "Reviewed
   internally · external review pending"), the closing page's table drops its column of marks
   (`conclusion.public_ledger_title` and `public_ledger_intro` replace its heading and intro), and `EXPORT.json` keeps
   only the item count. Release mode still requires certification.
-- **Modes:** with `--release` the export is a release: the repository address must be given and `--paper-pdf` (the
-  file the site serves) must be the pinned PDF. `--require-certified` is a release that also refuses unless
+- **Modes:** with `--release` the export is a release: the repository address must be given (or `lean.unpublished`)
+  and `--paper-pdf` (the file the site serves) must be the pinned PDF. `--require-certified` is a release that also refuses unless
   `receipt.certify` passes. A release the ledger does not certify (a site may carry the latest version of an edition
   before it is certified) needs `label` in the settings: one line saying where the check stands, shown in the
   overview's review panel. Without either flag the export is a preview (a banner on every page, `noindex`).
@@ -741,7 +780,7 @@ server and makes no request to one. The edition itself is only read: the build r
   are never edited; a field is left out by `drop` (always) or `drop_if_hit` (only where it hits), each with a reason.
 
 Settings (YAML or JSON; paths relative to `root`): `reader` (`label`, `name`), `paper.url`, `lean` (`tag`, `tree`, `map`:
-a JSON `{files: {public path: {source: development path}}}`, `prefix_map`, `repo_url`, `unlinked`, `code_edits`: `{file, sha256, reason}` for a published file whose code was
+a JSON `{files: {public path: {source: development path}}}`, `prefix_map`, `repo_url`, `unlinked`, `unpublished`, `code_edits`: `{file, sha256, reason}` for a published file whose code was
 edited for release outside the spans the page cites, accepted only at that SHA-256), `page` (replaces
 strings of the page configuration), `set` and `drop` and `drop_if_hit` (path syntax: keys, indices, `*`, `id:X`, and
 `**/key`), `sources` (`from`, `to`, `reason`, optional `name`: a working source, such as a repository path, replaced by

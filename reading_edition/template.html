@@ -185,6 +185,7 @@ button.nr-page { display: none; }
 .facing.solo { grid-template-columns: minmax(0, 1fr); }
 /* A crop is as wide as in the two-column page, not the whole column. */
 .facing.solo img.crop { max-width: 760px; }
+.claim-paper img.crop, .claim-proofs img.crop { max-width: 760px; }
 .panel > .matched { border-top: 0; padding-top: 0; }
 details.nr-frozen > summary { cursor: pointer; font-weight: 600; }
 details.nr-frozen[open] > summary { margin-bottom: 8px; }
@@ -261,6 +262,28 @@ textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; font-
 .pair-also { display: grid; gap: 6px; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
 mark.pair-mark { background: transparent; color: inherit; outline: 1.5px solid #2a9d9d; outline-offset: 1px; border-radius: 2px; }
 .facing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+/* A proof claim's written statement beside its Lean statement, in the narration player's faces (edition.yaml `written`). */
+.cp-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.cp-grid.solo { grid-template-columns: minmax(0, 1fr); }
+.cp-side { min-width: 0; border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; background: var(--surface, transparent); }
+.cp-tag { color: var(--muted); font-size: 13.5px; margin: 0 0 8px; display: flex; gap: 6px; align-items: center; }
+.cp-text { font-family: KaTeX_Main, "Latin Modern Roman", "Times New Roman", serif; font-size: clamp(15px, 1.05vw, 19px); line-height: 1.5; }
+.cp-text p { margin: 0 0 6px; }
+.cp-text .katex { font-size: 1.05em; }
+.cp-display { display: flex; align-items: center; gap: 10px; margin: 6px 0; overflow-x: auto; overflow-y: hidden; }
+.cp-display > div { flex: 1; min-width: 0; }
+.cp-display .katex-display { margin: 0; }
+.cp-eqno { white-space: nowrap; }
+ol.cp-list { list-style: none; margin: 4px 0 6px; padding: 0; }
+ol.cp-list > li { display: grid; grid-template-columns: 2.4em minmax(0, 1fr); align-items: baseline; margin: 2px 0; }
+.cp-lean pre.src { font-size: clamp(12.5px, .75vw, 14px); line-height: 1.6; }
+.cp-where { margin-top: 10px; font-size: 12px; color: var(--muted); font-family: var(--font-mono); overflow-wrap: anywhere; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cp-where a.chip { font-family: var(--font-mono); }
+.cp-i { font: italic 600 12px/1 Georgia, serif; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--muted); background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+.cp-i[aria-expanded="true"] { background: var(--muted); color: var(--bg); }
+.cp-note { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 8px; font-family: var(--font-body); }
+.cp-note p { margin: 0 0 6px; }
+summary.sub-sum { cursor: pointer; font-weight: 600; }
 .page { min-width: 0; padding: 14px 16px 16px; display: grid; gap: 12px; align-content: start; }
 .page.paper { background: var(--page-paper); border-right: 1px solid var(--rule); }
 .page.lean { background: var(--page-lean); }
@@ -363,6 +386,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
 .sitting-plan ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 @media (max-width: 1100px) {
   .facing { grid-template-columns: minmax(0, 1fr); }
+  .cp-grid { grid-template-columns: minmax(0, 1fr); }
   .pair-head { display: none; }
   .pair-row { grid-template-columns: minmax(0, 1fr); }
   .pair-written { border-right: 0; }
@@ -489,6 +513,12 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
   for (const x of D.hypotheses) items.set(x.id, { id: x.id, type: "hypothesis", label: x.name, data: x });
   for (const x of D.unformalized) items.set(x.id, { id: x.id, type: "unformalized", label: shortTitle(x.item), data: x });
   for (const x of D.closing || []) items.set(x.id, { id: x.id, type: "closing", label: x.title, data: x });
+  // Proof claims (data.claims): a paper's numbered results read without a formal bridge, labelled as the paper numbers them.
+  const claimName = (x) => (x.kind ? x.kind[0].toUpperCase() + x.kind.slice(1) : "Claim") + (x.number ? " " + x.number : "");
+  for (const x of D.claims || []) items.set(x.id, { id: x.id, type: "claim", label: claimName(x) + (x.title ? " · " + x.title : ""), data: x });
+  // The claims that cite each claim, for "Used by".
+  const claimUsedBy = new Map();
+  for (const x of D.claims || []) for (const u of x.uses || []) claimUsedBy.set(u, [...(claimUsedBy.get(u) || []), x.id]);
   // The check set (edition.yaml check_set): the items that certify a release; every other item is a reading aid.
   const CS = D.check_set || null;
   const inCheckSet = (id) => !!(CS && CS.roles && CS.roles[id]);
@@ -944,7 +974,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     if (!file) return null;
     const raw = String(label || (file.split("/").pop() + ":" + line));
     const base = PUB.repo && PUB.repo.url;
-    if (!base || (PUB.unlinked || []).includes(file)) return h("span", { class: "chip", title: (PUB.unlinked || []).includes(file) ? "This file is part of the edition, not of the Lean repository" : "The repository address is not set in this preview" }, raw.replace(/\s+in VS Code$/, ""));
+    if (!base || (PUB.unlinked || []).includes(file)) return h("span", { class: "chip", title: PUB.unpublished ? PUB.unpublished : (PUB.unlinked || []).includes(file) ? "This file is part of the edition, not of the Lean repository" : "The repository address is not set in this preview" }, raw.replace(/\s+in VS Code$/, ""));
     return h("a", { class: "chip link", href: repoHref(file, line), target: "_blank", rel: "noopener",
       title: "Open " + file + " in " + repoHost() + ", at " + PUB.repo.tag }, raw.replace(/\s+in VS Code$/, " in " + repoHost()));
   }
@@ -976,6 +1006,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     const head = st === "checked" ? (stale ? "Checked, but against an earlier version" : "Checked")
       : st === "question" ? "A question is open" : "Not yet checked";
     const when = st === "open" ? "" : " by " + who + " on " + day(c.at);
+    const claimProof = it && it.type === "claim" && (it.data.proofs || []).length > 0;
     const proofKind = it && (it.type === "closing" || (it.type === "statement" && !["open", "false", "not_claimed"].includes(it.data.status)));
     return h("section", { class: "check", id: "checkBox", "aria-label": "The author's check" },
       h("div", { class: "pub-line" }, h("span", { class: "eyebrow" }, "Check"),
@@ -983,6 +1014,9 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       proofKind ? h("div", { class: "pub-line" }, h("span", { class: "save-state" }, c.read_proof
         ? "The author also read the Lean proof."
         : "The author has not marked reading the Lean proof; the Lean kernel checks it.")) : null,
+      claimProof ? h("div", { class: "pub-line" }, h("span", { class: "save-state" }, c.read_proof
+        ? "The author also read the paper's proof."
+        : "The author has not marked reading the paper's proof.")) : null,
       stale ? h("div", { class: "stale-warn", role: "status" }, h("div", null, h("strong", null, "This mark was made against an earlier version of the item. "),
         "The text shown here has changed since; the mark does not yet count for this version.")) : null);
   }
@@ -1798,8 +1832,8 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     const K = { on: STORE_KEY + ":narrated-go-on", wait: STORE_KEY + ":narrated-wait" };
     const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
     const put = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* convenience only */ } };
-    // Statement, interface and hypothesis items; any other narrated item keeps the panel.
-    const has = (x) => !!N.items[x] && (!N.inline.items || N.inline.items.includes(x)) && items.has(x) && ["statement", "interface", "hypothesis"].includes(items.get(x).type);
+    // Statement, interface, hypothesis and proof-claim items; any other narrated item keeps the panel.
+    const has = (x) => !!N.items[x] && (!N.inline.items || N.inline.items.includes(x)) && items.has(x) && ["statement", "interface", "hypothesis", "claim"].includes(items.get(x).type);
     let lib = null, cur = null, pending = null;   // cur: the mounted narration {id, api, note, held}; pending: a track to play on arrival
     function player() {
       return lib || (lib = new Promise((ok, no) => {
@@ -2497,16 +2531,93 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
   }
   // The formal bridge of an item (edition.yaml `bridges`): the source's definitions as Lean states them, which the
   // reader checks against the source, and the proved statements tying the item to them.
-  function bridgePanel(id) {
+  function bridgeBlocks(id) {
     const B = D.bridges, blocks = B && B.items[id];
     if (!blocks || !blocks.length) return null;
     const roleText = (r) => r === "transcription" ? "The source's definitions, as Lean states them: check these against its text"
       : "Proved: the statement that ties this item to them";
+    const one = (b) => h("div", { class: "anchor" }, h("div", { class: "ex-title" }, b.label || roleText(b.role)),
+      b.note ? h("p", { class: "notice" }, rich(b.note)) : null, lectureOrder(id, b.decls, (d) => [d.name]).map((d) => leanBlock(d, b.role === "transcription" ? id : null)));
+    // Consecutive blocks with the same `group` fold into one closed section headed by it (a statement's definitions).
+    const out = [];
+    for (const b of blocks) {
+      const last = out[out.length - 1];
+      if (b.group && last && last.group === b.group) last.blocks.push(b);
+      else out.push({ group: b.group, blocks: [b] });
+    }
+    return out.map((g) => g.group
+      ? h("details", { class: "more" }, h("summary", null, mathNodes(g.group)), g.blocks.map(one))
+      : g.blocks.map(one));
+  }
+  function bridgePanel(id) {
+    const B = D.bridges, blocks = bridgeBlocks(id);
+    if (!blocks) return null;
     // An id in a label or note links to its item (a theorem the bridge showed may have become an item of its own).
     return linkItemIds(id, h("section", { class: "panel" }, h("h3", { class: "sub" }, B.title || "Formal bridge"),
-      B.intro ? h("div", { class: "aid-note" }, B.intro) : null,
-      blocks.map((b) => h("div", { class: "anchor" }, h("div", { class: "ex-title" }, b.label || roleText(b.role)),
-        b.note ? h("p", { class: "notice" }, b.note) : null, lectureOrder(id, b.decls, (d) => [d.name]).map((d) => leanBlock(d, b.role === "transcription" ? id : null))))));
+      B.intro ? h("div", { class: "aid-note" }, rich(B.intro)) : null, blocks));
+  }
+  // A proof claim's written statement (edition.yaml `written`) and the one bridge block marked `pair`, its Lean
+  // statement: shown side by side as a narrated comparison shows them, with what is not the statement behind an ⓘ.
+  const writtenOf = (id) => (D.written && D.written.items[id]) || null;
+  const pairOf = (id) => { const bl = D.bridges && D.bridges.items[id]; return (bl && bl.find((b) => b.pair)) || null; };
+  function infoToggle(note, label) {
+    if (!note) return [null, null];
+    const box = h("div", { class: "cp-note" }, String(note).split(/\n\s*\n/).map((q) => h("p", null, q)));
+    box.hidden = true;
+    const btn = h("button", { type: "button", class: "cp-i", "aria-expanded": "false", title: label, "aria-label": label }, "i");
+    btn.addEventListener("click", () => { box.hidden = !box.hidden; btn.setAttribute("aria-expanded", String(!box.hidden)); });
+    return [btn, box];
+  }
+  function displayMath(src) {
+    const d = document.createElement("div");
+    try {
+      katex.render(src, d, { displayMode: true, throwOnError: true, strict: "ignore", output: "html" });
+      d.dataset.tex = src;
+      return d;
+    } catch (e) {
+      if (window.__mathErrors) window.__mathErrors.push({ src, error: String(e.message || e) });
+      return h("pre", { class: "src" }, src);
+    }
+  }
+  function writtenSegs(ss) {
+    return ss.map(([k, v]) => k === "t" ? document.createTextNode(v)
+      : k === "m" ? typeset(v, document.createTextNode("$" + v + "$")) : h("em", null, writtenSegs(v)));
+  }
+  function writtenBlocks(bs) {
+    return bs.map((b) => b.p ? h("p", null, writtenSegs(b.p))
+      : b.display != null ? h("div", { class: "cp-display" }, displayMath(b.display), b.tag ? h("span", { class: "cp-eqno" }, b.tag) : null)
+      : h("ol", { class: "cp-list" }, b.list.map((it) => h("li", null, h("span", { class: "cp-label" }, it.label), h("div", null, writtenBlocks(it.blocks))))));
+  }
+  const stripDoc = (t) => String(t).replace(/^\s*\/--[\s\S]*?-\/\s*\n?/, "");
+  function claimPair(x) {
+    const W = writtenOf(x.id), P = pairOf(x.id), d = P && P.decls[0];
+    if (!W && !P) return null;
+    const [wi, wn] = infoToggle(W && D.written.note, "About the written statement");
+    const left = W ? h("div", { class: "cp-side cp-written" }, h("div", { class: "cp-tag" }, W.tag, wi), wn, h("div", { class: "cp-text" }, writtenBlocks(W.blocks)))
+      : h("div", { class: "cp-side cp-written" }, h("div", { class: "cp-tag" }, "The paper's statement"), anchorBlock(x.statement, null));
+    const [li, ln] = infoToggle(P && P.note, "The choices the Lean statement makes");
+    const shown = d ? stripDoc(d.text) : null, first = d ? d.line_start + (String(d.text).split("\n").length - shown.split("\n").length) : null;
+    const where = d ? displayPath(d.file) + ", lines " + first + "–" + d.line_end : null;
+    const right = d ? h("div", { class: "cp-side cp-lean" }, h("div", { class: "cp-tag" }, D.bridges.pair_tag || "Lean · the Lean statement"),
+      pre(shown), h("div", { class: "cp-where" }, codeLink(d.file, first, where) || where, li), ln) : null;
+    return h("section", { class: "panel claim-pair" }, h("div", { class: "cp-grid" + (right ? "" : " solo") }, left, right));
+  }
+  // The rest of a paired claim's bridge, folded: the choices, the proofs and the definitions it uses.
+  function claimLeanMore(x) {
+    const B = D.bridges, P = pairOf(x.id), rest = ((B && B.items[x.id]) || []).filter((b) => !b.pair);
+    if (!P && !rest.length) return null;
+    const saved = B.items[x.id];
+    B.items[x.id] = rest;
+    const blocks = rest.length ? bridgeBlocks(x.id) : null;
+    B.items[x.id] = saved;
+    const what = [P && P.note ? "its choices" : null, rest.some((b) => b.role === "theorem") ? "what is proved about it" : null,
+      rest.some((b) => b.group) ? "the definitions it uses" : null].filter(Boolean);
+    const summary = B.more || "The Lean statement in its file" + (what.length ? ", with " + (what.length > 1 ? what.slice(0, -1).join(", ") + " and " + what[what.length - 1] : what[0]) : "");
+    return linkItemIds(x.id, h("details", { class: "panel" }, h("summary", { class: "sub-sum" }, summary),
+      P && P.note ? h("div", { class: "anchor" }, h("div", { class: "ex-title" }, "The choices it makes where the paper leaves one open"),
+        h("div", { class: "prose" }, String(P.note).split(/\n\s*\n/).map((q) => h("p", null, q)))) : null,
+      P ? h("div", { class: "anchor" }, h("div", { class: "ex-title" }, "The Lean statement, with its comment"), leanBlock(P.decls[0], null)) : null,
+      blocks));
   }
   function bridgeStatus(id) {
     const st = D.bridges && D.bridges.status && D.bridges.status[id];
@@ -2598,7 +2709,9 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
   function narratedPanel(s) {   // the sitting's narrated items, played in order in the panel
     if (!NR) return null;
     const got = s.items.filter(NR.has);
-    if (!got.length) return null;
+    // a sitting with no narrated item says so, when the edition gives the line (`narrated.none`)
+    if (!got.length) return D.narrated.none ? h("section", { class: "panel" }, h("h3", { class: "sub" }, D.narrated.title),
+      h("p", { class: "notice" }, mathNodes(D.narrated.none))) : null;
     return h("section", { class: "panel" }, h("h3", { class: "sub" }, D.narrated.title),
       D.narrated.intro ? h("p", { class: "notice" }, mathNodes(D.narrated.intro)) : null,
       h("p", null, got.length + " of " + s.items.length + " items narrated: ", got.flatMap((x, i) => [i ? ", " : "", h("a", { href: "#" + x }, x)])),
@@ -2709,6 +2822,50 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
   }
   // The closing item (page.conclusion): checked like any item, on facing pages like the others: the paper's statements as typeset, then its Lean statements; below, figures, Lean's diagrams, the ledger
   // of marks by part, and the playground.
+  // A proof claim: the paper's statement and its proofs, typeset, with no formal text to face them. "I also read the
+  // proof" means the paper's proof here. A conjecture or hypothesis has no proof; the page says so.
+  const CLAIM_NOPROOF = { conjecture: "A conjecture: the paper states it and gives no proof.",
+    hypothesis: "A hypothesis: the paper states it as an assumption and gives no proof." };
+  function viewClaim(x) {
+    const proofs = x.proofs || [];
+    const rows = (x.claims || []).map((c) => h("span", { class: "chip", title: "The paper's claims table" }, c.row + (c.status ? " · " + c.status : "")));
+    const chips = (ids) => ids.length ? ids.map((u) => [itemChip(u), " "]) : h("span", { class: "empty" }, "none");
+    return [
+      header((C.claims_kicker || "Proof claim") + " · " + claimName(x), mathNodes(x.title || claimName(x)), [sittingChip(x.id), x.id !== x.label ? h("span", { class: "chip" }, x.label) : null, ...rows]),
+      checkPanel(x.id),
+      bridgeStatus(x.id),
+      NI && NI.has(x.id) ? NI.section(x.id) : null,   // narrated in the page; the item's own statements follow
+      // A written statement or a paired Lean statement: the two side by side (unless a narration shows them), then the
+      // paper's statement as typeset, then the rest of the Lean folded; the layout of a narrated comparison.
+      ...(writtenOf(x.id) || pairOf(x.id) ? [
+        NI && NI.has(x.id) ? null : claimPair(x),
+        h("section", { class: "panel claim-paper" }, h("div", { class: "page-head" }, h("span", { class: "side" }, "The paper's statement"),
+          h("span", { class: "loc" }, D.crops ? "as typeset; source below" : "LaTeX source, verbatim")), anchorBlock(x.statement, null)),
+        claimLeanMore(x)] : [
+      // With a formal bridge (edition.yaml `bridges`), the paper's statement faces its Lean statement, as a statement
+      // item's does; without one, the statement stands alone.
+      bridgeBlocks(x.id)
+        ? linkItemIds(x.id, h("div", { class: "facing" },
+            h("div", { class: "page paper" }, h("div", { class: "page-head" }, h("span", { class: "side" }, "The paper")),
+              anchorBlock(x.statement, claimName(x))),
+            h("div", { class: "page lean" }, h("div", { class: "page-head" }, h("span", { class: "side" }, D.bridges.title || "In Lean")),
+              D.bridges.intro ? h("div", { class: "aid-note" }, rich(D.bridges.intro)) : null, bridgeBlocks(x.id))))
+        : h("section", { class: "panel" }, h("h3", { class: "sub" }, "The statement"), anchorBlock(x.statement, claimName(x)))]),
+      proofs.length
+        ? h("section", { class: "panel" + (writtenOf(x.id) || pairOf(x.id) ? " claim-proofs" : "") }, h("h3", { class: "sub" }, proofs.length > 1 ? "The proofs" : "The proof"),
+            proofs.map((p, i) => anchorBlock(p, proofs.length > 1 ? (i + 1) + ". " + (p.title || "Proof") : null)))
+        : h("section", { class: "panel" }, h("p", { class: "notice" }, CLAIM_NOPROOF[x.kind] || "The paper gives no proof.")),
+      hasExplain(x.id) ? h("section", { class: "panel" }, explainBlock(x.id, explainCrops(x.id).length > 0)) : null,
+      itemNav(x.id),
+      h("section", { class: "panel" }, h("h3", { class: "sub" }, "Results it cites"), h("p", null, chips(x.uses || []))),
+      h("section", { class: "panel" }, h("h3", { class: "sub" }, "Results that cite it"), h("p", null, chips(claimUsedBy.get(x.id) || []))),
+      diagramPanel(x.id),
+      notesPanel(x.id),
+      figurePanel(x.id),
+      explorePanel(x.id),
+      relatedPanel(x.id),
+      learningPanel(x.id)];
+  }
   function viewClosing(x) {
     // An added statement (page.added) uses its own record for what the conclusion takes from page.conclusion.
     const added = x.role === "added";
@@ -2974,7 +3131,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     return [
       header("Overview", PUB ? (C.overview_title || "What this edition shows") : C.title, []),
       h("div", { class: "cards" }, cards.map((c) => h("div", { class: "stat" }, h("div", { class: "n" }, fill(c.n, vars)), h("div", { class: "l" }, fill(c.l, vars))))),
-      S ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, S.h || "The paper and its Lean"),
+      S ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, S.h || ((D.claims || []).length && !D.statements.length ? "The paper" : "The paper and its Lean")),
         h("div", { class: "prose" }, asList(S.p).map((t) => h("p", null, rich(fill(t, vars)))))) : null,
       O.destination ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, O.destination.h || "Where this ends"),
         h("div", { class: "prose" }, asList(O.destination.p).map((t) => h("p", null, rich(fill(t, vars))))),
@@ -3027,7 +3184,8 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     if (items.has(id)) {
       const it = items.get(id);
       content = it.type === "statement" ? viewStatement(it.data) : it.type === "interface" ? viewInterface(it.data)
-        : it.type === "hypothesis" ? viewHypothesis(it.data) : it.type === "closing" ? viewClosing(it.data) : viewUnformalized(it.data);
+        : it.type === "hypothesis" ? viewHypothesis(it.data) : it.type === "closing" ? viewClosing(it.data)
+        : it.type === "claim" ? viewClaim(it.data) : viewUnformalized(it.data);
       // @server-begin live
       // live.evaluate: false shows the pinned Lean outputs in place of the playground.
       const playground = D.live && D.live.static ? ReadingLive.outputs(document, D, id, (text) => mathNodes(text, "explicit"))
