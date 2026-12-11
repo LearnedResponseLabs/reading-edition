@@ -638,6 +638,39 @@ def test_bridges_are_shown_pinned_and_fingerprinted(toy):
     assert data["bridges"]["status"]["UF-INJ"]["level"] == "Lean"
 
 
+def test_item_ids_in_a_bridge_link_to_their_items(toy):
+    """A bridge's status, block labels and notes may name the items that now hold what it showed (a theorem the
+    bridge displayed that became an item of its own): each id of an item of the edition links to that item, and an
+    id that is not an item stays text."""
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    from reading_edition.snapshot import ARGS, find_browser
+    bridged_toy(toy)
+    cfg = (toy / "edition.yaml").read_text()
+    cfg = cfg.replace("text: Proved.}", "text: 'Proved; S02 states it, and S99 is no item.'}")
+    cfg = cfg.replace("decls: [double_even]\n", "decls: [double_even]\n        label: Proved, as S01 says\n")
+    (toy / "edition.yaml").write_text(cfg)
+    r = run_build(toy)
+    assert r.returncode == 0, r.stdout + r.stderr
+    with sync_playwright() as p:
+        exe = find_browser()
+        try:
+            b = p.chromium.launch(executable_path=exe, headless=True, args=ARGS) if exe else p.chromium.launch()
+        except Exception as e:  # noqa: BLE001 - no usable browser on this machine
+            pytest.skip(f"no browser: {e}")
+        pg = b.new_page()
+        pg.goto((toy / "out/page/index.html").as_uri() + "#UF-INJ")
+        pg.wait_for_function("() => [...document.querySelectorAll('#view h3')].some((h) => /^Status/.test(h.textContent))")
+        got = pg.evaluate("""() => [...document.querySelectorAll('#view section')]
+          .filter((s) => /^(Status|Formal bridge)/.test(s.querySelector('h3')?.textContent || ''))
+          .map((s) => ({head: s.querySelector('h3').textContent,
+                        links: [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')).filter((h) => h.startsWith('#'))}))""")
+        b.close()
+    links = {g["head"].split(" ")[0]: g["links"] for g in got}
+    assert links.get("Status") == ["#S02"], got
+    assert links.get("Formal") == ["#S01"], got
+
+
 def test_a_changed_bridge_file_fails(toy):
     bridged_toy(toy, edit="by\n  apply")
     r = run_build(toy)

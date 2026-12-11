@@ -210,10 +210,10 @@ Voice option, and one with no `music` no music option.
 and the figure answers to the player's window:
 
 ```js
-// the player, to the figure (a beat, a sweep step, or a request for the lit box again)
-{kind: "cp-drive", id, scene, set, light}
-// the figure's answer, to e.source; error is "" or why the drive was refused
-{kind: "cp-state", id, scene, state, lit: {x, y, width, height} | null, error}
+// the player, to the figure (a beat, a sweep step, or a request for the lit box again); only a beat has steps
+{kind: "cp-drive", id, scene, set, steps, light}
+// the figure's answer, to e.source; error is "" or why the drive was refused; replayed is true if it took the steps
+{kind: "cp-state", id, scene, state, lit: {x, y, width, height} | null, error, replayed}
 // the figure, to its parent, when the reader moves one of its own controls
 {kind: "cp-changed", scene}
 ```
@@ -224,8 +224,14 @@ for the beat's `light` again with an empty `set`.
 
 - **The state model.** In the general model (`mode: "sliders"`), a scene's state is a flat object: the page's
   `initial`, and each beat's `drive.set` applied over the state its track has reached (`set.initial` returns to
-  `initial` first). Each beat sends that whole state, so a beat reached by skipping shows what it describes, and the
-  figure must answer with every key at the value sent. `sliders` lists the
+  `initial` first). Each beat sends that whole state, so a beat reached by skipping shows what it describes.
+- **Steps.** A beat's drive also carries `steps`: the sets its track has applied to that scene since the track's start
+  or its last `set.initial`, in order. Each is a beat's own `set` (without `initial`; an empty one is left out) or a
+  sweep's end, `{key: to}`. A figure whose sliders move one another (one slider's rule sets another, as a position on
+  a path sets its angles) replays them from `initial`, each through its rule, and answers `replayed: true`; the beat's
+  own keys must then hold at their values, and the other keys are what the rule made them. A figure that ignores
+  `steps` must answer with every key at the flat value sent. A sweep's or a wiggle's step, and a request for the light
+  again, have no steps and apply to the figure's current state. `sliders` lists the
   scene's `[key, label, min, max, step]` (`step` a number or `"any"`), which rounds sweeps and wiggles. A beat may name
   another scene of the same figure page (`drive.scene`), whose `initial` and `sliders` are in `scenes`; it holds until
   another beat names one.

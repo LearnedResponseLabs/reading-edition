@@ -766,3 +766,31 @@ can select a file with `READING_EDITION_NAVIGATOR`, like `READING_EDITION_HOSTS`
 No configuration means no panel. The browser supplies its own protocol and host name.
 This panel is a reading aid outside fingerprints, absent from snapshots and public
 exports; it changes no claim status or support relation.
+
+
+### Main-result navigation
+
+`page.main_results` optionally adds grouped shortcuts above the sittings. Each
+entry has a `title` and nonempty `links`, each with an existing item `id` and a
+plain-text `label`. For example:
+
+```yaml
+page:
+  main_results:
+    - title: Limit laws
+      links:
+        - {id: thm-limit, label: The limit theorem}
+```
+
+A link may also carry a `number` (for example `Theorem 1`), shown before the
+label when the item's record has no result number of its own; an edition of proof
+claims takes the number from the record.
+
+Groups are numbered, show completion counts and start collapsed. Selecting an
+item opens its group. Links display the existing item's
+number and share its route, current state and review mark with the sitting link.
+The groups do not add items to the reading order, totals or check set, and do not
+change item fingerprints. Unknown or repeated shortcut IDs fail the build.
+
+`page.sittings_heading` optionally replaces the default numbered sittings heading
+(for example, `Detailed sittings`); it does not change the sittings themselves.

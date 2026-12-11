@@ -41,17 +41,28 @@ const numbers=()=>({groups:state.groups,each:state.each,total:state.groups*state
 // The reader moves a slider: the figure redraws and tells the player, which asks for its box again.
 for(const k of ['groups','each'])document.getElementById(k).addEventListener('input',e=>{state[k]=Number(e.target.value);draw();
  if(parent!==window)parent.postMessage({kind:'cp-changed',scene:SCENE},'*');});
+// One slider may move another through the figure's rule (a path's position moving its angles, say). This figure's
+// sliders are independent, so its rule moves nothing. A requested key that the rule moves is a conflict.
+function rule(next,key){}
+function take(next,set){
+ for(const [k,v] of Object.entries(set)){if(k==='initial')continue;
+  if(!(k in INITIAL))throw Error('No slider '+k+'.');
+  const el=document.getElementById(k);if(!Number.isInteger(v)||v<Number(el.min)||v>Number(el.max))throw Error(k+' must be a whole number from '+el.min+' to '+el.max+'.');
+  next[k]=v;}
+ for(const k of Object.keys(INITIAL))if(k in set)rule(next,k);
+ for(const k of Object.keys(INITIAL))if(k in set&&next[k]!==set[k])throw Error('These values conflict: the figure cannot set '+k+' to '+set[k]+' with the others requested.');
+}
 addEventListener('message',e=>{
  const m=e.data;if(!e.source||!m||m.kind!=='cp-drive')return;
  const reply={kind:'cp-state',id:m.id,scene:m.scene,error:'',state:null,lit:null};
  try{
   if(m.scene!==SCENE)throw Error('No such scene.');
-  const set=m.set||{},next=Object.assign({},set.initial?INITIAL:state);
-  for(const [k,v] of Object.entries(set)){if(k==='initial')continue;
-   if(!(k in INITIAL))throw Error('No slider '+k+'.');
-   const el=document.getElementById(k);if(!Number.isInteger(v)||v<Number(el.min)||v>Number(el.max))throw Error(k+' must be a whole number from '+el.min+' to '+el.max+'.');
-   next[k]=v;}
-  Object.assign(state,next);draw();
+  // A beat's drive carries its steps: they are replayed from the first state, each through the rule, so the figure
+  // shows the state the track reached. A drive without them (a sweep's step, a new request for the light) applies its
+  // set to the current state.
+  const set=m.set||{},replay=Array.isArray(m.steps),next=Object.assign({},replay||set.initial?INITIAL:state);
+  for(const step of replay?m.steps:[set])take(next,step);
+  Object.assign(state,next);draw();reply.replayed=replay;
   if(m.light){const el=svg.querySelector('[data-light="'+m.light.group+'"]')||document.querySelector('.readout [data-light="'+m.light.group+'"]');
    if(!el)throw Error('No such light target.');const r=el.getBoundingClientRect();reply.lit={x:r.left,y:r.top,width:r.width,height:r.height};}
   reply.state=Object.assign({},state,{numbers:numbers()});

@@ -64,11 +64,17 @@ button { font: inherit; }
 .bar .b-ok { background: var(--ok); } .bar .b-ask { background: var(--ask); }
 .nav-sec { margin-top: 14px; }
 .nav-sec h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 18px 4px; font-weight: 600; }
+/* A second route to existing items; status and fingerprints remain shared. */
+.result-group { border-top: 1px solid var(--rule); }
+.nav-item.result-link { grid-template-columns: 12px minmax(0, 1fr); padding-left: 30px; padding-block: 6px; }
+.nav-item.result-link .nid { display: none; }
+.nav-item.result-link .nlabel { white-space: normal; overflow: visible; line-height: 1.4; }
+.result-number { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
 .sitting { border-top: 1px solid var(--rule); }
 /* The plain words follow the statement on the left page, set off from it. */
 .page .explain:not(:first-child) { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 12px; }
-.sitting > summary { list-style: none; cursor: pointer; padding: 9px 18px; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; }
-.sitting > summary::-webkit-details-marker { display: none; }
+.sitting > summary, .result-group > summary { list-style: none; cursor: pointer; padding: 9px 18px; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; }
+.sitting > summary::-webkit-details-marker, .result-group > summary::-webkit-details-marker { display: none; }
 .s-num { font-family: var(--font-display); font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 .s-title { font-size: 13.5px; font-weight: 500; }
 .s-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -332,7 +338,6 @@ details.paper-group[open] > summary { border-bottom: 1px solid var(--rule); }
   table.papers-by-item td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
 }
 button.pg-jump { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.pub-hash { overflow-wrap: anywhere; font-size: 11.5px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--rule); }
 th { font-weight: 600; color: var(--muted); font-size: 12px; }
@@ -720,6 +725,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
         title: staleParts(id) ? st + ", marked against an earlier version" : st }),
       h("span", { class: "nid" }, id), h("span", { class: "nlabel", title: unmark(it.label) }, labelNodes(it)));
   }
+  const resultGroupOpen = new Map();
   function buildNav() {
     const body = document.getElementById("navBody");
     body.replaceChildren();
@@ -727,7 +733,32 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       h("a", { class: "nav-plain", href: "#overview", "aria-current": currentId === "overview" ? "true" : "false" }, "Overview"),
       CS ? h("a", { class: "nav-plain", href: "#check-set", "aria-current": currentId === "check-set" ? "true" : "false" }, "The check set") : null,
       D.abbreviations ? h("a", { class: "nav-plain", href: "#abbreviations", "aria-current": currentId === "abbreviations" ? "true" : "false" }, "The readable abbreviations") : null));
-    const sec = h("div", { class: "nav-sec" }, h("h3", null, cap(numberWord(D.sittings.length)) + (PUB ? " parts" : " sittings")));
+    if (D.config.main_results?.length) {
+      const results = h("section", { class: "nav-sec main-results-nav", "aria-labelledby": "main-results-heading" },
+        h("h3", { id: "main-results-heading" }, "Main results"));
+      for (const [i, group] of D.config.main_results.entries()) {
+        const ids = group.links.map((entry) => entry.id);
+        const done = ids.filter(counted).length, re = ids.filter((id) => staleParts(id)).length;
+        const det = h("details", { class: "result-group", "data-result-group": String(i) },
+          h("summary", null, h("span", { class: "s-num" }, String(i + 1)),
+            h("span", { class: "s-title" }, group.title),
+            NOMARKS ? null : h("span", { class: "s-count", title: re ? re + " to re-check: marked against an earlier version" : null },
+              done + "/" + ids.length + (re ? " · " + re + " ↻" : ""))),
+          group.links.map((entry) => {
+            const link = navLink(entry.id), it = items.get(entry.id);
+            link.classList.add("result-link");
+            link.querySelector(".nlabel").replaceChildren(
+              h("span", { class: "result-number" }, it.data.number || entry.number || ""), entry.label);
+            link.querySelector(".nlabel").title = entry.label;
+            return link;
+          }));
+        det.open = group.links.some((entry) => entry.id === currentId) || (resultGroupOpen.get(i) ?? false);
+        det.addEventListener("toggle", () => { if (det.isConnected) resultGroupOpen.set(i, det.open); });
+        results.append(det);
+      }
+      body.append(results);
+    }
+    const sec = h("div", { class: "nav-sec" }, h("h3", null, C.sittings_heading || (cap(numberWord(D.sittings.length)) + (PUB ? " parts" : " sittings"))));
     for (const s of D.sittings) {
       const done = s.items.filter(counted).length;
       const re = s.items.filter((id) => staleParts(id)).length;
@@ -991,22 +1022,6 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       ext.length ? h("ul", { class: "plain" }, ext.map((e) => h("li", null, e.url ? h("a", { href: e.url, target: "_blank", rel: "noopener" }, e.by) : e.by,
         ", " + e.date, e.summary ? ". " + e.summary : ""))) : h("p", null, rich(R.external_none || "")),
       R.notice ? h("p", { class: "notice" }, rich(R.notice)) : null);
-  }
-  function pubProvenancePanel(vars) {
-    const P = PUB.provenance || {};
-    const files = (P.lean && P.lean.files) || [];
-    const rel = { identical: "identical", comments_only: "comments differ only", differs: "differs", unlinked: "not in the repository" };
-    return h("section", { class: "panel" }, h("h3", { class: "sub" }, NOMARKS ? "What this edition was built from" : "What the marks were made against"),
-      h("p", null, "This page was built on " + (P.built || "") + ". " + (NOMARKS ? "" : P.certified ? "The ledger certifies the whole edition: every item is checked and no mark is out of date." :
-        "The ledger does not yet certify the whole edition" + ((P.problems || []).length ? ": " + P.problems.join("; ") : "") + ".")),
-      P.paper ? h("div", { class: "tbl-wrap" }, h("table", null, h("thead", null, h("tr", null, h("th", null, "The paper"), h("th", null, "SHA-256"))),
-        h("tbody", null, Object.values(P.paper).map((f) => h("tr", null, h("td", null, h("code", null, f.name)), h("td", null, h("code", { class: "pub-hash" }, f.sha256))))))) : null,
-      files.length ? h("details", { class: "srcbox" }, h("summary", null, "The " + files.length + " Lean files the items cite" + (P.lean.tag ? ", at tag " + P.lean.tag : "")),
-        h("p", { class: "aid-note" }, (NOMARKS ? "The items were read against the development copy of each file. " : "The marks were made against the development copy of each file. ") + "\"Comments differ only\" means the published file has the same code with different comments, checked by comparing the two with comments removed."),
-        h("div", { class: "tbl-wrap" }, h("table", null, h("thead", null, h("tr", null, h("th", null, "Lean file"), h("th", null, "SHA-256 of the published file"), h("th", null, "Against the checked copy"))),
-          h("tbody", null, files.map((f) => h("tr", null, h("td", null, h("code", null, f.path)), h("td", null, h("code", { class: "pub-hash" }, f.sha256 ? f.sha256 : "")), h("td", null, rel[f.relation] || f.relation))))))) : null,
-      P.ledger_sha256 ? h("p", { class: "notice" }, "SHA-256 of the ledger these marks come from: ", h("code", { class: "pub-hash" }, P.ledger_sha256)) : null,
-      h("p", { class: "notice" }, "Built with reading-edition " + (D.engine || "") + "."));
   }
 
   // ---------- views ----------
@@ -2100,7 +2115,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     const pf = D.proofs && D.proofs[s.lean_name];
     const lean = h("div", { class: "page lean" },
       h("div", { class: "page-head" }, h("span", { class: "side" }, "The frozen Lean statement"),
-        h("span", { class: "loc" }, displayPath(L.file) + " " + L.line_start + "–" + L.line_end + " · " + short(L.file_sha256))),
+        h("span", { class: "loc" }, displayPath(L.file) + " " + L.line_start + "–" + L.line_end + (L.file_sha256 ? " · " + short(L.file_sha256) : ""))),
       pre(L.text),
       STATUS_NOTE[s.status] ? h("p", { class: "notice" }, s.status_note || STATUS_NOTE[s.status]) :
       /\bsorry\b/.test(L.text) ? h("p", { class: "notice" }, C.placeholder_note ||
@@ -2487,17 +2502,18 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
     if (!blocks || !blocks.length) return null;
     const roleText = (r) => r === "transcription" ? "The source's definitions, as Lean states them: check these against its text"
       : "Proved: the statement that ties this item to them";
-    return h("section", { class: "panel" }, h("h3", { class: "sub" }, B.title || "Formal bridge"),
+    // An id in a label or note links to its item (a theorem the bridge showed may have become an item of its own).
+    return linkItemIds(id, h("section", { class: "panel" }, h("h3", { class: "sub" }, B.title || "Formal bridge"),
       B.intro ? h("div", { class: "aid-note" }, B.intro) : null,
       blocks.map((b) => h("div", { class: "anchor" }, h("div", { class: "ex-title" }, b.label || roleText(b.role)),
-        b.note ? h("p", { class: "notice" }, b.note) : null, lectureOrder(id, b.decls, (d) => [d.name]).map((d) => leanBlock(d, b.role === "transcription" ? id : null)))));
+        b.note ? h("p", { class: "notice" }, b.note) : null, lectureOrder(id, b.decls, (d) => [d.name]).map((d) => leanBlock(d, b.role === "transcription" ? id : null))))));
   }
   function bridgeStatus(id) {
     const st = D.bridges && D.bridges.status && D.bridges.status[id];
     const was = items.get(id) && items.get(id).type === "unformalized";
-    return st ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, "Status (" + st.date + ")"),
+    return st ? linkItemIds(id, h("section", { class: "panel framing" }, h("h3", { class: "sub" }, "Status (" + st.date + ")"),
       h("p", null, levelChip(st.level), " ", st.text),
-      was ? h("p", { class: "notice" }, "History: listed as not formalized when the edition was extracted; this status dates from " + st.date + ".") : null) : null;
+      was ? h("p", { class: "notice" }, "History: listed as not formalized when the edition was extracted; this status dates from " + st.date + ".") : null)) : null;
   }
   function viewInterface(x) {
     const ipubs = asList(x[C.interface_published_field || "published"]), noPaper = !asList(x.paper).length;
@@ -2516,8 +2532,8 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       explorePanel(x.id),
       relatedPanel(x.id),
       learningPanel(x.id),
-      D.semantic && D.semantic.interface_status[x.id] ? h("section", { class: "panel framing" }, h("h3", { class: "sub" }, "Bridge status (" + D.semantic.interface_status[x.id].date + ")"),
-        h("p", null, levelChip(D.semantic.interface_status[x.id].level), " ", D.semantic.interface_status[x.id].text)) : null,
+      D.semantic && D.semantic.interface_status[x.id] ? linkItemIds(x.id, h("section", { class: "panel framing" }, h("h3", { class: "sub" }, "Bridge status (" + D.semantic.interface_status[x.id].date + ")"),
+        h("p", null, levelChip(D.semantic.interface_status[x.id].level), " ", D.semantic.interface_status[x.id].text))) : null,
       h("section", { class: "panel" }, h("h3", { class: "sub" }, "What you check by hand"), h("ol", { class: "plain" }, asList(x.author_must_check_by_hand).map((t) => h("li", null, t)))),
       h("div", { class: "apparatus" },
         noPaper || hasPairs(x.id) ? null : h("section", { class: "panel" }, h("h3", { class: "sub" }, C.sources_panel_title || "Published sources"), sourceList(ipubs, published)),
@@ -2975,7 +2991,7 @@ details.def > pre { padding: 8px 12px 12px; border-top: 1px solid var(--rule); }
       semanticPanel(),
       (O.questions || []).length ? h("section", { class: "panel" }, h("h3", { class: "sub" }, O.questions_title || "Questions raised while building the edition"),
         h("ol", { class: "plain" }, O.questions.map((q) => h("li", null, rich(q))))) : null,
-      PUB ? pubProvenancePanel(vars) : [
+      PUB ? null : [   // a public page ends at its review and check set: no build panel, no digest
         C.release_notice ? h("p", { class: "notice" }, fill(C.release_notice, vars)) : null,
         h("p", { class: "notice" }, "Built with reading-edition " + (D.engine || "") + ".")],
       PUB ? checkSetPanel(true) : null];

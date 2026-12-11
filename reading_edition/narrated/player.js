@@ -49,6 +49,164 @@ function info(after,note,text){note.hidden=true;if(!text)return;note.textContent
 $('w-tag').textContent=P.written_tag;$('written').innerHTML=P.written;info($('w-tag'),$('w-note'),P.written_note);
 if(P.lean_tag)$('l-tag').textContent=P.lean_tag;
 const leanText=document.createTextNode(P.lean);$('lean').appendChild(leanText);$('l-where').textContent=P.lean_where;{const n=document.createElement('span');n.className='more';$('l-where').append(n);info($('l-where'),n,P.lean_note);$('l-where').append(n);}
+// One Lean text longer than the screen (P.lean_box, an item's opt-in, 2026-11-25). Except on a touch screen, the Lean
+// text sits in a box of its own that scrolls, sized so that the written statement and the box are on screen together:
+// within the Lean pane on a wide page of its own, within the window on a page laid out narrow (an edition's frame).
+// A beat's Lean spans are grouped into views, each as much as the box shows. The beat opens at its first view; while
+// it plays, the box moves to each next view at an equal share of the voice, in one smooth step, and never moves on its
+// own otherwise. Stepped to, a beat shows its first view; paused, the box stays; either way the reader may scroll it.
+// Boxes are drawn only on what the box shows, and a mark at its edge says when the beat's boxes go on above or below.
+// A phone or a tablet keeps the page scrolling, as for every other item.
+const LB=!!P.lean_box&&!P.rows,lb={on:false,views:[{top:0,spans:[]}],k:0},lbMarks={},REDUCED=matchMedia('(prefers-reduced-motion:reduce)');
+if(LB){const pre=$('lean'),w=document.createElement('div');w.className='lb-wrap';pre.before(w);
+ for(const d of ['up','down']){const m=document.createElement('span');m.className='lb-more '+d;m.setAttribute('aria-hidden','true');
+  m.textContent=d==='up'?'▲ more boxes above':'▼ more boxes below';m.hidden=true;lbMarks[d]=m;}
+ w.append(lbMarks.up,pre,lbMarks.down);   // the marks have rows of their own, above and below the box, and cover no text
+ on(pre,'scroll',()=>paint());}
+const leanSpans=beat=>[...(beat.lean||[]),...((beat.alone||{}).lean||[])];
+function leanClip(){const pre=$('lean'),r=pre.getBoundingClientRect();return {top:r.top+pre.clientTop,bottom:r.top+pre.clientTop+pre.clientHeight};}
+// A written statement taller than its pane, where the pane itself scrolls (on a page of its own at desktop width, beside
+// a long Lean statement, 2026-12-02): the statement sits in a box of its own between its tag and its note, and the box
+// follows the beat's written boxes by the Lean box's rules. Its boxes are grouped into views, each as much as the box
+// shows; the beat opens at its first view; while it plays, the box moves to each next view at an equal share of the
+// voice, in one smooth step, and never moves on its own otherwise. Boxes are drawn only on what the box shows, and a
+// mark at its edge says when the beat's boxes go on above or below. A pane that holds its statement is left as it was.
+const WB=!P.rows,wb={on:false,views:[{top:0,spans:[]}],k:0},wbMarks={};
+if(WB){const wr=$('written');
+ for(const d of ['up','down']){const m=document.createElement('span');m.className='wb-more '+d;m.setAttribute('aria-hidden','true');
+  m.textContent=d==='up'?'▲ more boxes above':'▼ more boxes below';m.hidden=true;wbMarks[d]=m;}
+ wr.before(wbMarks.up);wr.after(wbMarks.down);   // rows of their own, shown only while the box is on (player.css, inline.css)
+ on(wr,'scroll',()=>paint());}
+const writtenSpans=beat=>[...(beat.written||[]),...((beat.alone||{}).written||[])];
+const writtenEls=k=>[...R.querySelectorAll('#written .wseg[data-k="'+k+'"], #written .wk-'+k)];
+function writtenClip(){const wr=$('written'),r=wr.getBoundingClientRect();return {top:r.top+wr.clientTop,bottom:r.top+wr.clientTop+wr.clientHeight};}
+// Not on a touch screen, nor in a window too small to hold eight lines beside the rest.
+const lbActive=()=>LB&&!TOUCH.matches&&innerWidth>=600&&innerHeight>=560&&!!Q('.lean-panel').getClientRects().length;
+// The Lean text's lines: their height, the box's padding and border, and how many lines the text has as laid out.
+function lineGeom(){
+ const pre=$('lean'),cs=getComputedStyle(pre),px=v=>parseFloat(v)||0,lh=px(cs.lineHeight)||20,pads=px(cs.paddingTop)+px(cs.paddingBottom);
+ return {lh,pads,padTop:px(cs.paddingTop),borders:px(cs.borderTopWidth)+px(cs.borderBottomWidth),lines:Math.round((pre.scrollHeight-pads)/lh)};
+}
+// The box's height, a whole number of lines: on a page of its own at desktop width, what the Lean pane leaves beside
+// its tag, note and definitions; elsewhere what the window leaves between the statements' top and its foot. Never
+// under the tallest Lean span a beat boxes and a line above it, so that every span shows whole in its view (planViews
+// starts a long span's view on the line above), nor under four lines: a tall written statement then keeps the box
+// beside it on screen, and the beat shows more views. The text keeps its size (fitLean does not shrink a boxed text).
+function fitBox(){
+ if(!LB)return;const pre=$('lean');pre.style.removeProperty('max-height');B.classList.remove('lean-box');lb.on=false;
+ for(const d of R.querySelectorAll('#defs .def')){d.style.removeProperty('line-height');d.style.removeProperty('font-size');}
+ if(!lbActive())return;
+ B.classList.add('lean-box');   // with the scroll bar's gutter, which may rewrap the text
+ const pane=Q('.lean-panel');let over;
+ if(SA&&!narrow())over=pane.scrollHeight-pane.clientHeight;
+ else{const top=Math.min(...[Q('.written-panel'),pane].filter(e=>e.getClientRects().length).map(e=>e.getBoundingClientRect().top));
+  over=pane.getBoundingClientRect().bottom-top-(visibleBottom()-16);}
+ const g=lineGeom(),m=Math.max(4,tallestSpan(g)+1,Math.floor((pre.clientHeight-over-2-g.pads)/g.lh));
+ if(over<=1||m>=g.lines){B.classList.remove('lean-box');return;}
+ pre.style.maxHeight=(m*g.lh+g.pads+g.borders)+'px';lb.on=true;
+ // On a page of its own at desktop width the page does not scroll: definition cards still too tall for what the pane
+ // leaves beside the box at its least height are set closer, line height 1.5 down to 1.3, then smaller, down to 11 px,
+ // as fitLean sets a Lean text with no box (a card of 19 lines wraps to 31 in a compare pane and needs 61 px more).
+ // Only beside a box that holds its height: a pane that overflows for want of it is the box's fault, not the cards'.
+ if(SA&&!narrow()&&pre.style.maxHeight){const pane=Q('.lean-panel'),cards=[...R.querySelectorAll('#defs .def')],over=()=>pane.scrollHeight>pane.clientHeight+1;
+  if(cards.length&&over()){let lh=1.5,fs=parseFloat(getComputedStyle(cards[0]).fontSize)||12.5;
+   while(over()&&lh>1.3){lh=Math.max(1.3,Math.round((lh-0.05)*100)/100);for(const d of cards)d.style.lineHeight=String(lh);}
+   while(over()&&fs>11){fs=Math.max(11,fs-0.5);for(const d of cards)d.style.fontSize=fs+'px';}}}
+}
+// The tallest Lean span of any beat, in lines as the text is laid out in the box.
+function tallestSpan(g){
+ const pre=$('lean'),y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop,r=document.createRange();let t=0;
+ for(const tr of P.tracks)for(const b of tr.beats)for(const [x,y] of leanSpans(b)){r.setStart(leanText,x);r.setEnd(leanText,y);
+  const ls=rectsOf(r).map(q=>Math.floor(((q.top+q.bottom)/2-y0)/g.lh));if(ls.length)t=Math.max(t,Math.max(...ls)-Math.min(...ls)+1);}
+ return t;
+}
+// The beat's Lean spans as the lines they cover, grouped in order into views of the box's lines less one line of margin
+// at each end, each view centred on its group and starting on a line. A view is a scroll position and the spans it
+// shows whole (a span longer than the box is its own view, from the line above it).
+function planViews(beat){
+ lb.k=0;lb.views=[{top:0,spans:leanSpans(beat).map((_,i)=>i)}];if(!lb.on)return;
+ const pre=$('lean'),g=lineGeom(),m=Math.round((pre.clientHeight-g.pads)/g.lh),max=pre.scrollHeight-pre.clientHeight,cap=Math.max(1,m-2),
+  y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop,r=document.createRange(),line=y=>Math.floor((y-y0)/g.lh);
+ const ss=leanSpans(beat).map(([x,y],i)=>{r.setStart(leanText,x);r.setEnd(leanText,y);const ls=rectsOf(r).map(q=>line((q.top+q.bottom)/2));
+  return ls.length?{i,a:Math.min(...ls),b:Math.max(...ls)}:null;}).filter(Boolean).sort((p,q)=>p.a-q.a);
+ const groups=[];
+ for(const s of ss){const q=groups[groups.length-1];if(q&&Math.max(q.b,s.b)-q.a+1<=cap){q.b=Math.max(q.b,s.b);q.spans.push(s.i);}else groups.push({a:s.a,b:s.b,spans:[s.i]});}
+ const views=[];
+ for(const q of groups){const n=Math.max(0,Math.min(g.lines-m,q.b-q.a+1<=cap?Math.round((q.a+q.b+1-m)/2):q.a-1)),t=Math.min(max,Math.round(n*g.lh));
+  const v=views.find(v=>Math.abs(v.top-t)<2);if(v)v.spans.push(...q.spans);else views.push({top:t,n,spans:q.spans.slice()});}
+ for(const v of views)for(const s of ss)if(!v.spans.includes(s.i)&&s.a>=v.n&&s.b<=v.n+m-1)v.spans.push(s.i);
+ if(views.length)lb.views=views;
+}
+function leanView(k,smooth){
+ if(!lb.on)return;lb.k=Math.max(0,Math.min(lb.views.length-1,k));const pre=$('lean'),t=lb.views[lb.k].top;
+ if(Math.abs(pre.scrollTop-t)>1)pre.scrollTo({top:t,behavior:smooth&&!REDUCED.matches?'smooth':'auto'});paint();
+}
+// A beat's box: fitted (its definitions and the window decide), planned, and at the view its start or offset falls in.
+// The scroll position is kept across the fitting, so a box already where the beat wants it does not move. The written
+// box likewise.
+function boxFor(q,offset){
+ writtenFor(q,offset);
+ if(!LB)return;const pre=$('lean'),keep=pre.scrollTop;fitBox();if(lb.on)pre.scrollTop=keep;planViews(q.b);
+ const n=lb.views.length,share=q.b.seconds/n;leanView(share>0?Math.min(n-1,Math.floor(offset/share)):0,true);
+}
+// The written box is on where the written pane, laid out as before, is taller than it shows and scrolls: never on a
+// narrow page, nor inside an edition, where the pane grows with its statement.
+function fitWritten(){
+ if(!WB)return;const pane=Q('.written-panel');if(B.classList.contains('written-box'))B.classList.remove('written-box');wb.on=false;
+ if(!pane.getClientRects().length||pane.scrollHeight<=pane.clientHeight+1||!/auto|scroll/.test(getComputedStyle(pane).overflowY))return;
+ B.classList.add('written-box');const wr=$('written');
+ if(wr.scrollHeight<=wr.clientHeight+1){B.classList.remove('written-box');return;}
+ wb.on=true;
+}
+// The beat's written boxes as the heights they cover in the box, grouped in order into views of the box less a margin
+// at each end, each view centred on its group (a group taller than that is its own view, from the margin above it). A
+// view is a scroll position and the written spans it shows whole.
+function planWritten(beat){
+ const ks=writtenSpans(beat);wb.k=0;wb.views=[{top:0,spans:ks.map((_,i)=>i)}];if(!wb.on)return;
+ const wr=$('written'),h=wr.clientHeight,max=wr.scrollHeight-h,M=Math.min(12,h/8),cap=h-2*M,y0=wr.getBoundingClientRect().top+wr.clientTop-wr.scrollTop;
+ const ss=ks.map((k,i)=>{const rs=writtenEls(k).flatMap(el=>elRects(el)).filter(r=>r.width>1&&r.height>1);
+  return rs.length?{i,a:Math.min(...rs.map(r=>r.top))-y0,b:Math.max(...rs.map(r=>r.bottom))-y0}:null;}).filter(Boolean).sort((p,q)=>p.a-q.a);
+ const groups=[];
+ for(const s of ss){const q=groups[groups.length-1];if(q&&Math.max(q.b,s.b)-q.a<=cap){q.b=Math.max(q.b,s.b);q.spans.push(s.i);}else groups.push({a:s.a,b:s.b,spans:[s.i]});}
+ const views=[];
+ for(const q of groups){const t=Math.round(Math.max(0,Math.min(max,q.b-q.a<=cap?(q.a+q.b-h)/2:q.a-M)));
+  const v=views.find(v=>Math.abs(v.top-t)<2);if(v)v.spans.push(...q.spans);else views.push({top:t,spans:q.spans.slice()});}
+ for(const v of views)for(const s of ss)if(!v.spans.includes(s.i)&&s.a>=v.top-0.5&&s.b<=v.top+h+0.5)v.spans.push(s.i);
+ if(views.length)wb.views=views;
+}
+function writtenView(k,smooth){
+ if(!wb.on)return;wb.k=Math.max(0,Math.min(wb.views.length-1,k));const wr=$('written'),t=wb.views[wb.k].top;
+ if(Math.abs(wr.scrollTop-t)>1)wr.scrollTo({top:t,behavior:smooth&&!REDUCED.matches?'smooth':'auto'});paint();
+}
+function writtenFor(q,offset){
+ if(!WB)return;const wr=$('written'),keep=wr.scrollTop;fitWritten();if(wb.on)wr.scrollTop=keep;planWritten(q.b);
+ const n=wb.views.length,share=q.b.seconds/n;writtenView(share>0?Math.min(n-1,Math.floor(offset/share)):0,true);
+}
+function writtenSchedule(q,mine,offset){
+ const n=wb.views.length;if(!wb.on||n<2||!(q.b.seconds>0))return;const share=q.b.seconds/n;
+ for(let k=Math.floor(offset/share)+1;k<n;k++)setTimeout(()=>{if(mine===token&&current===q)writtenView(k,true);},Math.max(0,k*share-offset)*1000);
+}
+function refitWritten(){if(!WB||!current)return;const k=wb.k,wr=$('written'),keep=wr.scrollTop;fitWritten();if(wb.on)wr.scrollTop=keep;planWritten(current.b);writtenView(Math.min(k,wb.views.length-1),false);}
+function paintWrittenMarks(){
+ if(!WB)return;let up=false,down=false;
+ if(wb.on&&current&&Q('.written-panel').getClientRects().length){const c=writtenClip();
+  for(const k of writtenSpans(current.b))for(const el of writtenEls(k))for(const q of mergeLines(elRects(el).filter(r=>r.width>1&&r.height>1))){
+   const seen=Math.min(q.bottom,c.bottom)-Math.max(q.top,c.top);if(seen<(q.bottom-q.top)/2){if((q.top+q.bottom)/2<c.top)up=true;else down=true;}}}
+ wbMarks.up.hidden=!up;wbMarks.down.hidden=!down;
+}
+function boxSchedule(q,mine,offset){
+ const n=lb.views.length;if(!lb.on||n<2||!(q.b.seconds>0))return;const share=q.b.seconds/n;
+ for(let k=Math.floor(offset/share)+1;k<n;k++)setTimeout(()=>{if(mine===token&&current===q)leanView(k,true);},Math.max(0,k*share-offset)*1000);
+}
+function refitBox(){if(!LB||!current)return;const k=lb.k,pre=$('lean'),keep=pre.scrollTop;fitBox();if(lb.on)pre.scrollTop=keep;planViews(current.b);leanView(Math.min(k,lb.views.length-1),false);}
+function paintMarks(){
+ if(!LB)return;let up=false,down=false;
+ if(lb.on&&current&&Q('.lean-panel').getClientRects().length){const c=leanClip(),r=document.createRange();
+  for(const [x,y] of leanSpans(current.b)){r.setStart(leanText,x);r.setEnd(leanText,y);
+   for(const q of mergeLines(rectsOf(r))){const seen=Math.min(q.bottom,c.bottom)-Math.max(q.top,c.top);
+    if(seen<(q.bottom-q.top)/2){if((q.top+q.bottom)/2<c.top)up=true;else down=true;}}}}
+ lbMarks.up.hidden=!up;lbMarks.down.hidden=!down;
+}
 // An item compared row by row (P.rows): the statements on the left move to the next row as the narration plays, while
 // the explainer on the right stays fixed. Each row is a written statement beside
 // its Lean, and a beat names its row. Inside an edition the rows are the edition's own, with their check boxes and
@@ -60,7 +218,7 @@ function ownRows(){
  const head=el('div','row-head');head.append(el('span','side','Written'),el('span','side','Lean'));root.append(head);
  for(const r of P.rows){
   const row=el('div','row'),w=el('div','r-written'),l=el('div','r-lean'),prose=el('div','r-prose');
-  row.dataset.decls=r.lean.map(d=>d.name).join(' ');prose.innerHTML=r.written;w.append(el('p','r-label',r.label),prose);
+  row.dataset.decls=r.lean.map(d=>d.name).join(' ');prose.innerHTML=r.written;const lab=el('p','r-label',r.label_html?null:r.label);if(r.label_html)lab.innerHTML=r.label_html;w.append(lab,prose);
   for(const d of r.lean){const b=el('div','r-block');b.append(el('p','r-where',d.name+' · '+d.where),el('pre','r-code',d.code));l.append(b);}
   row.append(w,l);root.append(row);
  }
@@ -148,14 +306,19 @@ function apply(st,set,sc){
  if('angles' in set)st.angles=set.angles.slice();if(set.regular)st.angles=regular(st.n);
  return st;
 }
+// A beat also carries its steps (general model): the sets its track has applied to that scene since the track's start
+// or its last set.initial, each a beat's own set or a sweep's end. A figure whose sliders move one another replays them
+// through its own rule, so the beat shows the state the track reached; the flat state stays for figures that do not.
 const all=P.tracks.flatMap((t,ti)=>{
- let sc=P.scene;const sts={};
+ let sc=P.scene;const sts={},stp={};
  return t.beats.map((b,bi)=>{
   const d=b.drive||{};if(!ONE&&d.scene)sc=d.scene;
-  let st=sts[sc]||(ONE?{n:4,k:2,t:0,selected:2,angles:regular(4)}:Object.assign({},SCENES[sc].initial));
-  st=apply(st,d.set||{},sc);const q={t,ti,b,bi,state:st,scene:sc};
-  if(d.sweep)st=apply(st,ONE&&d.sweep.key==='angle'?{angles:st.angles.map((a,j)=>j===d.sweep.column-1?d.sweep.to:a)}:{[d.sweep.key]:d.sweep.to},sc);
-  sts[sc]=st;return q;
+  let st=sts[sc]||(ONE?{n:4,k:2,t:0,selected:2,angles:regular(4)}:Object.assign({},SCENES[sc].initial)),steps=stp[sc]||[];
+  if(!ONE){const own=Object.assign({},d.set||{});if(own.initial)steps=[];delete own.initial;if(Object.keys(own).length)steps=steps.concat([own]);}
+  st=apply(st,d.set||{},sc);const q={t,ti,b,bi,state:st,scene:sc,steps};
+  if(d.sweep){st=apply(st,ONE&&d.sweep.key==='angle'?{angles:st.angles.map((a,j)=>j===d.sweep.column-1?d.sweep.to:a)}:{[d.sweep.key]:d.sweep.to},sc);
+   if(!ONE)steps=steps.concat([{[d.sweep.key]:d.sweep.to}]);}
+  sts[sc]=st;stp[sc]=steps;return q;
  });
 });
 const trackButtons=[];
@@ -249,15 +412,27 @@ function mergeLines(rs){
 function statementRects(beat){
  if(ROWS)return rowRects(beat);
  const out=[],a=beat.alone||{};
- const lean=([x,y],pair,alone)=>{const r=document.createRange();r.setStart(leanText,x);r.setEnd(leanText,y);out.push(...tag(mergeLines(rectsOf(r)),pair,alone,'l'));};
+ // with the Lean box, a line is boxed where the box shows at least half of it, and only that part
+ const C=lb.on?leanClip():null,clip=rs=>!C?rs:rs.flatMap(q=>{const t=Math.max(q.top,C.top),b=Math.min(q.bottom,C.bottom);return b-t>=(q.bottom-q.top)/2?[{left:q.left,right:q.right,top:t,bottom:b}]:[];});
+ // with the written box, the same for the written lines
+ const W=wb.on?writtenClip():null,wclip=rs=>!W?rs:rs.flatMap(q=>{const t=Math.max(q.top,W.top),b=Math.min(q.bottom,W.bottom);return b-t>=(q.bottom-q.top)/2?[{left:q.left,right:q.right,top:t,bottom:b}]:[];});
+ const lean=([x,y],pair,alone)=>{const r=document.createRange();r.setStart(leanText,x);r.setEnd(leanText,y);out.push(...tag(clip(mergeLines(rectsOf(r))),pair,alone,'l'));};
  const written=(k,pair,alone)=>{
   const els=[...R.querySelectorAll('#written .wseg[data-k="'+k+'"], #written .wk-'+k)];
-  for(const el of els)out.push(...tag(mergeLines(elRects(el).filter(r=>r.width>1&&r.height>1)),pair,alone,'w'));
+  for(const el of els)out.push(...tag(wclip(mergeLines(elRects(el).filter(r=>r.width>1&&r.height>1))),pair,alone,'w'));
  };
  beat.lean.forEach((s,i)=>lean(s,pairOf(beat,i)));beat.written.forEach((k,i)=>written(k,pairOf(beat,i)));
  (a.lean||[]).forEach(s=>lean(s,0,true));(a.written||[]).forEach(k=>written(k,0,true));
  if(beat.defs.length)for(const el of R.querySelectorAll('#defs .def'))out.push(el.getBoundingClientRect());
  return out;
+}
+// The statements' boxes for scrolling the page. With the Lean box, the box and its marks stand for its spans, and the
+// written panel, whole, for its boxes: the box was sized so that both fit the window together.
+function scrollRects(beat){
+ if(!lb.on||!leanSpans(beat).length)return statementRects(beat);
+ const a=beat.alone||{},R=e=>{const c=e.getBoundingClientRect();return {left:c.left,top:c.top,right:c.right,bottom:c.bottom};},w=Q('.written-panel');
+ const written=(beat.written||[]).length+(a.written||[]).length&&w.getClientRects().length?[R(w)]:[];
+ return [...written,...statementRects({written:[],lean:[],defs:beat.defs||[],alone:{}}),R(Q('.lb-wrap'))];
 }
 function figureRect(){
  if(!lit)return null;const f=frame.getBoundingClientRect(),x=f.left+frame.clientLeft+lit.x,y=f.top+frame.clientTop+lit.y;
@@ -273,14 +448,27 @@ function visibleBottom(){
 }
 // The figure's box is drawn inside the figure, so it moves with it when the figure is pinned and the page scrolls.
 const figBox=document.createElement('div');figBox.className='box fig';figBox.style.opacity='0';Q('.figure').appendChild(figBox);
+// A hidden box is parked, once it has faded, at the figure's corner with no size: kept where the last lit part was,
+// it sat past the window's edge when the next track drew the figure narrower, and widened the page (2026-11-25).
+let figPark=0;
+function hideFigure(){
+ figBox.style.opacity='0';clearTimeout(figPark);
+ figPark=setTimeout(()=>{if(figBox.style.opacity!=='0')return;figBox.style.transition='none';
+  figBox.style.left=figBox.style.top='0px';figBox.style.width=figBox.style.height='0px';figBox.style.borderWidth='0';},300);
+}
 function paintFigure(pad){
- if(!lit){figBox.style.opacity='0';return;}
+ if(!lit){hideFigure();return;}
  const x0=frame.offsetLeft+frame.clientLeft,y0=frame.offsetTop+frame.clientTop;
  const left=Math.max(x0,x0+lit.x),top=Math.max(y0,y0+lit.y),right=Math.min(x0+frame.clientWidth,x0+lit.x+lit.width),bottom=Math.min(y0+frame.clientHeight,y0+lit.y+lit.height);
  // a flat shape (a horizontal or vertical arrow) has a zero side; the padding still frames it
- if(right<left||bottom<top){figBox.style.opacity='0';return;}
- figBox.style.opacity='1';figBox.style.left=(left-pad)+'px';figBox.style.top=(top-pad)+'px';
+ if(right<left||bottom<top){hideFigure();return;}
+ clearTimeout(figPark);
+ const parked=figBox.style.transition==='none';
+ figBox.style.left=(left-pad)+'px';figBox.style.top=(top-pad)+'px';
  figBox.style.width=(right-left+2*pad)+'px';figBox.style.height=(bottom-top+2*pad)+'px';
+ // from the parked state the box appears in place and fades in, rather than growing out of the corner
+ if(parked){figBox.style.borderWidth='';void figBox.offsetWidth;figBox.style.transition='';}
+ figBox.style.opacity='1';
 }
 // Inside an edition on a wide screen the explainer is as tall as its drawing, its values and its sliders need, and no
 // taller than the window leaves beside the controls under it, rather than a fixed, overlong box. Within an
@@ -307,7 +495,7 @@ function paint(){
  // A figure popped out inside an edition goes back in when its section leaves the screen.
  if(!SA&&B.classList.contains('pop')){const s=B.getBoundingClientRect();if(s.bottom<80||s.top>innerHeight-80){setPop(false);popChoice=null;}}
  // Boxes sit in document coordinates on a page of its own, and in the shell's inside an edition.
- const pad=3,o=SA?{left:-window.scrollX,top:-window.scrollY}:B.getBoundingClientRect(),sx=-o.left,sy=-o.top,limit=visibleBottom();paintFigure(pad);
+ const pad=3,o=SA?{left:-window.scrollX,top:-window.scrollY}:B.getBoundingClientRect(),sx=-o.left,sy=-o.top,limit=visibleBottom();paintFigure(pad);paintMarks();paintWrittenMarks();
  const rs=statementRects(current.b).filter(r=>r.top+4<limit).map(r=>({r:{left:r.left,top:r.top,right:r.right,bottom:Math.min(r.bottom,limit-pad)},fig:false,pair:r.pair||0,alone:!!r.alone,side:r.side}));
  // numbers only when a beat has two pairs or more, so a single pair reads as before
  const many=new Set(rs.filter(x=>!x.alone).map(x=>x.pair)).size>1;
@@ -325,14 +513,17 @@ function paint(){
 // A long statement on a page of its own: at desktop the page does not scroll, so a Lean text too long for its pane is
 // set smaller, half a pixel at a time down to 11 px, until the pane holds it (a statement of 1,620 characters needs
 // 34 lines of 50 where the compare pane holds 26). It is fitted once per track and on resize, so the size does not
-// change from beat to beat. Inside an edition, and on a phone, the pane grows with its text instead.
+// change from beat to beat. Inside an edition, and on a phone, the pane grows with its text instead. A text still too
+// long at 11 px has its lines set closer, from 1.6 down to 1.3 at most, keeping the font (a statement of 42 lines needs
+// 851 px at 11 px where a desktop pane holds 776, and packing it shorter would break it badly).
 let fitTrack=null;
 function fitLean(){
  const pre=$('lean'),pane=Q('.lean-panel');if(!pre||!pane)return;
- pre.style.removeProperty('font-size');
- if(!SA||narrow()||!pane.getClientRects().length)return;
- let fs=parseFloat(getComputedStyle(pre).fontSize);
+ pre.style.removeProperty('font-size');pre.style.removeProperty('line-height');
+ if(!SA||narrow()||!pane.getClientRects().length||lbActive())return;   // a Lean box keeps the text's size and scrolls instead
+ let fs=parseFloat(getComputedStyle(pre).fontSize),lh=1.6;
  while(pane.scrollHeight>pane.clientHeight+1&&fs>11){fs=Math.max(11,fs-0.5);pre.style.fontSize=fs+'px';}
+ while(pane.scrollHeight>pane.clientHeight+1&&lh>1.3){lh=Math.max(1.3,Math.round((lh-0.05)*100)/100);pre.style.lineHeight=String(lh);}
 }
 on(window,'resize',()=>{fitH=0;fitTrack=null;if(current){fitTrack=current.t.id;fitLean();}footHeight();paint();});on(document,'scroll',paint,true);
 // When the figure changes size (resized by hand, popped out, a phone's toolbar), the explainer redraws to fit, so the
@@ -361,7 +552,7 @@ const HAS_MATH=P.tracks.some(t=>t.id==='math');
 // The introduction is not shown; each track's button says what it does as its title, and a variant says
 // which item explains its notation there.
 if(!HAS_MATH&&P.base)trackButtons[0].title+=' This item is a variant of '+P.base+'; its notation is explained with '+P.base+'.';
-function footHeight(){V.style.setProperty('--foot',Q('.foot').offsetHeight+'px');}
+function footHeight(){V.style.setProperty('--foot',Q('.foot').offsetHeight+'px');refitBox();refitWritten();}
 function setPop(on){on=on&&!TOUCH.matches;B.classList.toggle('pop',on);$('popout').setAttribute('aria-pressed',String(on));$('popout').textContent=on?'Close figure':'Pop out figure';footHeight();}
 // The pinned figure's height is the viewer's: drag its grip (or use the arrow keys on it). It is kept for the next visit.
 const FIGH='lecture-figure-height';
@@ -407,7 +598,7 @@ function bringIntoView(q,look=true){
  if(!SA&&!playing)return;   // inside an edition the page moves, and the figure pops out, only while it plays
  setPop(popChoice!==null?popChoice:q.t.id==='math'||!HAS_MATH);
  const side=q.t.id==='lean'?{written:[],lean:q.b.lean,defs:q.b.defs}:q.t.id==='math'?{written:q.b.written,lean:[],defs:[]}:q.b;
- let r=statementRects(side);if(!r.length)return;
+ let r=scrollRects(side);if(!r.length)return;
  const top=Math.min(...r.map(x=>x.top)),bottom=Math.max(...r.map(x=>x.bottom));
  const room=innerHeight-(B.classList.contains('pop')?$('explainer').getBoundingClientRect().height+12:0)-Q('.foot').offsetHeight;
  if(bottom-top>room-16&&q.t.id==='compare'){r=statementRects({written:q.b.written,lean:[],defs:[]});if(!r.length)r=statementRects(side);}
@@ -425,7 +616,7 @@ function reveal(){
 // It scrolls as little as it can, and not while the start of play is still scrolling the explainer into view.
 function keepInView(q){
  if(performance.now()-revealed<1500)return;
- const r=statementRects(q.b);if(!r.length)return;const s=B.getBoundingClientRect(),room=innerHeight-capH();
+ const r=scrollRects(q.b);if(!r.length)return;const s=B.getBoundingClientRect(),room=innerHeight-capH();
  if(s.bottom<0||s.top>innerHeight)return;
  const top=Math.min(...r.map(x=>x.top)),bottom=Math.max(...r.map(x=>x.bottom));
  let d=bottom>room-8?bottom-(room-8):0;if(top-d<8)d=top-8;
@@ -442,8 +633,11 @@ function definitions(names){
 // The explainer's part of a beat: a state, an optional sweep of t or one column's angle, and what to light.
 async function driveBeat(q,mine){
  const drv=q.b.drive||{},{n,k,t,selected,angles}=q.state,seconds=q.b.seconds;
- let r=await drive({scene:q.scene,set:ONE?{n,k,t,selected,angles}:Object.assign({},q.state),light:drv.sweep?null:drv.light||null});
- if(!ONE){const off=Object.keys(q.state).filter(k=>Math.abs(r.state[k]-q.state[k])>1e-9);if(off.length)throw Error('the explainer did not take '+off.join(', ')+' as asked');}
+ let r=await drive({scene:q.scene,set:ONE?{n,k,t,selected,angles}:Object.assign({},q.state),steps:ONE?undefined:q.steps,light:drv.sweep?null:drv.light||null});
+ // A figure that replayed the steps answers with the state its rule reached: the beat's own keys must hold there.
+ // One that did not must answer with every key at the flat value sent.
+ if(!ONE){const asked=r.replayed?Object.keys(drv.set||{}).filter(k=>k!=='initial'):Object.keys(q.state);
+  const off=asked.filter(k=>Math.abs(r.state[k]-q.state[k])>1e-9);if(off.length)throw Error('the explainer did not take '+off.join(', ')+' as asked');}
  if(drv.sweep){
   const s=drv.sweep,span=Math.min(SWEEP_MAX,seconds*500),t0=performance.now();
   for(;;){
@@ -499,13 +693,25 @@ function check(expect,st){
  return bad;
 }
 
+// Inside an edition, a beat's change of layout (its track's panels shown or hidden, its definitions, the boxes fitted)
+// must not move the page. The browser's scroll anchoring would: on a switch from the Lean track, the written panel
+// appears above the Lean panel it anchors on, and the window scrolls down by the panel's height, leaving the written
+// statement above it, as Lemma 4.5 showed at 1280 x 800 on 2026-12-02. So anchoring is off on the host page's scroller
+// while the layout changes, and its own value is back two frames later, once the new layout has been laid out and painted.
+let anchorHeld=0,anchorWas='';
+function holdAnchor(){
+ if(SA)return;const s=document.scrollingElement||document.documentElement;
+ if(!anchorHeld++){anchorWas=s.style.overflowAnchor;s.style.overflowAnchor='none';}
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!--anchorHeld)s.style.overflowAnchor=anchorWas;}));
+}
+
 // One beat: caption, boxes, the explainer, then the voice (or its length, with the voice off, or for a beat with no
 // audio: a silent beat, its caption shown for its seconds).
 async function show(q,{voice=true,hold=true,offset=0,look=true}={}){
- const mine=++token;current=q;audio.pause();
+ const mine=++token;current=q;audio.pause();holdAnchor();
  $('caption').textContent=q.b.say;B.dataset.track=q.t.id;
  $('where').textContent=q.t.label+' · '+(q.bi+1)+' of '+q.t.beats.length;
- $('status').textContent='';definitions(q.b.defs);if(fitTrack!==q.t.id){fitTrack=q.t.id;fitLean();}lit=null;bringIntoView(q,look);paint();
+ $('status').textContent='';definitions(q.b.defs);if(fitTrack!==q.t.id){fitTrack=q.t.id;fitLean();}boxFor(q,hold?offset:0);lit=null;bringIntoView(q,look);paint();
  let r=null,problems=[];
  try{r=await driveBeat(q,mine);}catch(err){problems.push(err.message);}
  if(mine!==token)return null;
@@ -514,7 +720,7 @@ async function show(q,{voice=true,hold=true,offset=0,look=true}={}){
  if(problems.length)$('status').textContent='Explainer: '+problems.join('; ');
  const result={state,lit,problems,boxes:statementRects(q.b).length,figure:!!figureRect()};
  if(!hold)return result;
- clock={q,t0:performance.now()-offset*1000};musicFollow(q,offset);
+ clock={q,t0:performance.now()-offset*1000};musicFollow(q,offset);boxSchedule(q,mine,offset);writtenSchedule(q,mine,offset);
  wiggle(q,mine);
  let spoke=false;
  if(voice&&q.b.audio){
@@ -629,7 +835,11 @@ function destroy(){endCountdown(false);dead=true;playing=false;token++;
  if(!O.shared){audio.removeAttribute('src');music.removeAttribute('src');UNLOCK.delete(audio);UNLOCK.delete(music);}
  offs.forEach(f=>f());obs.forEach(o=>o.disconnect());clearTimeout(relightTimer);}
 return {ONE,all,show,drive,paint,wiggle,seekTo,position,playTrack,destroy,countdown,pause(){if(playing)$('play').click();},
- timeline:()=>({line,total}),get at(){return at;},get token(){return token;},get playing(){return playing;}};
+ timeline:()=>({line,total}),get at(){return at;},get token(){return token;},get playing(){return playing;},
+ // the Lean box's views for the beat shown (each the indices of the Lean spans it shows whole; none without the box)
+ leanViews:()=>lb.on?lb.views.map(v=>v.spans.slice()):[],leanView:k=>{leanView(k,false);return new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(f)));},
+ // the written box's views likewise (each the indices of the beat's written spans, its alone ones after its own)
+ writtenViews:()=>wb.on?wb.views.map(v=>v.spans.slice()):[],writtenView:k=>{writtenView(k,false);return new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(f)));}};
 }
 
 // Inside a reading edition: the player and its page's data fill a shadow root on host, so neither page's styles reach

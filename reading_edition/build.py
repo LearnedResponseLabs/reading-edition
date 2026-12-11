@@ -1470,7 +1470,7 @@ def engine_commit():
 PAGE_KEYS = ["subtitle_html", "lean_name_prefix", "display_strip_prefix", "pin_strip_prefix", "repo_relative_prefixes",
              "edition_relative_prefixes", "definitions_label", "readable_file", "comparator_labels", "sources_panel_title",
              "interface_published_field", "answer_label", "storage_key", "overview", "semantic_intro", "release_notice",
-             "placeholder_note", "math", "library_source_pattern", "conclusion", "added"]
+             "placeholder_note", "math", "library_source_pattern", "conclusion", "added", "main_results", "sittings_heading"]
 
 
 # Never prose: these parts of the page data, and fields anywhere holding identifiers, paths, code, quotations (the key
@@ -1528,12 +1528,32 @@ def apply_typeset(data, table):
     return (walk(data, True) if table else data), applied
 
 
-def page_config(ed):
+def page_config(ed, known=None):
     """The strings and options the template reads: edition.yaml's `page:` section, checked against the known keys."""
     page = ed.cfg.get("page") or {}
     unknown = sorted(set(page) - set(PAGE_KEYS))
     if unknown:
         fail(f"unknown page keys in edition.yaml: {unknown}")
+    groups = page.get("main_results", [])
+    if not isinstance(groups, list):
+        fail("page.main_results must be a list of groups")
+    seen = set()
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("title"), str) or not group["title"].strip():
+            fail("page.main_results group needs a title")
+        links = group.get("links")
+        if not isinstance(links, list) or not links:
+            fail("page.main_results group needs nonempty links")
+        for link in links:
+            if not isinstance(link, dict) or not isinstance(link.get("id"), str) or not isinstance(link.get("label"), str) or not link["label"].strip():
+                fail("page.main_results link needs an id and label")
+            if "number" in link and (not isinstance(link["number"], str) or not link["number"].strip()):
+                fail("page.main_results link number must be nonempty text")
+            if known is not None and link["id"] not in known:
+                fail(f"page.main_results unknown item: {link['id']}")
+            if link["id"] in seen:
+                fail(f"page.main_results duplicate item: {link['id']}")
+            seen.add(link["id"])
     return {**page, "id": ed.id, "title": ed.title, "tex_name": ed.paper_tex.name if ed.has_paper else "",
             "pending": ed.get("semantic", "pending_labels", default={}), "default_reviewer": ed.default_reviewer,
             "has_pdf": bool(ed.get("paper", "pdf"))}
@@ -1608,7 +1628,7 @@ def build(ed, check_only=False, out=None, typeset_files=None, reports=True):
     bridges = load_bridges(ed, known)
     data = {
         "engine": __version__ + engine_commit(),
-        "config": page_config(ed),
+        "config": page_config(ed, known),
         "notice": st.get("reading_aid_notice", ""),
         "pins": st.get("pins", {}),
         "counts": st.get("counts", {}),

@@ -55,6 +55,10 @@ def tree_text(out):
     return "\n".join(p.read_text(errors="ignore") for p in Path(out).rglob("*") if p.is_file() and p.suffix in (".html", ".json", ".js", ".css"))
 
 
+def manifest_of(out):
+    return json.loads((out / "EXPORT.json").read_text())
+
+
 def data_of(out):
     html = (Path(out) / "index.html").read_text()
     return json.loads(re.search(r'id="edition-data">(.*?)</script>', html, re.S).group(1))
@@ -223,7 +227,7 @@ def test_review_note_replaces_every_mark(toy, settings, tmp_path):
     d = data_of(out)
     assert d["public"]["marks"] == {} and d["public"]["reader"]["label"] == "" and d["public"]["reader"]["name"] is None
     assert d["public"]["review"]["note"] == REVIEW["note"] and d["public"]["review"]["external"] == []
-    assert "ledger_sha256" not in d["public"]["provenance"] and "certified" not in d["public"]["provenance"]
+    assert "provenance" not in d["public"] and "ledger_sha256" not in manifest_of(out)
     for gone in ("2026-10-22T10:00:00", "2026-10-21T09:00:00", NOTE, "Reader Name"):
         assert gone not in tree_text(out), gone          # nowhere in any file
     data_text = json.dumps(d)
@@ -266,7 +270,7 @@ def test_paper_source_in_the_published_tree_is_linked(toy, settings, tmp_path):
     run(toy, out, with_paper_source(toy, settings, tmp_path))
     pub = data_of(out)["public"]
     assert pub["paper_source"] == "papers/toy/main.tex" and pub["repo"]["url"] == REPO_URL
-    assert pub["provenance"]["paper"]["tex"]["published"] == "papers/toy/main.tex"
+    assert manifest_of(out)["paper"]["tex"]["published"] == "papers/toy/main.tex"
     assert json.loads((out / "EXPORT.json").read_text())["paper_source_linked"] is True
     html = (out / "index.html").read_text()
     assert "function texLink" in html and "vscode://" not in html
@@ -310,7 +314,7 @@ def test_a_passage_in_an_input_file_is_pinned_and_unlinked_without_a_paper_sourc
     assert r["gate_hits"] == 0 and not any("input" in w for w in r["warnings"])
     D = data_of(tmp_path / "o")
     assert D["anchors"]["A900"]["input"] == "appendix.tex" and D["public"]["paper_inputs"] == {}
-    pin = D["public"]["provenance"]["paper"]["inputs"]
+    pin = manifest_of(tmp_path / "o")["paper"]["inputs"]
     assert pin == [{"name": pin[0]["name"], "file": "appendix.tex",
                     "sha256": ex.sha_bytes(APPENDIX.encode())}] and pin[0]["name"].endswith("appendix.tex")
     assert json.loads((tmp_path / "o/EXPORT.json").read_text())["paper_inputs_linked"] == []
@@ -324,7 +328,7 @@ def test_a_passage_in_an_input_file_is_linked_beside_the_paper_source(toy, setti
     assert r["mode"] == "release" and r["warnings"] == []
     pub = data_of(tmp_path / "o")["public"]
     assert pub["paper_inputs"] == {"appendix.tex": "papers/toy/appendix.tex"}
-    assert pub["provenance"]["paper"]["inputs"][0]["published"] == "papers/toy/appendix.tex"
+    assert manifest_of(tmp_path / "o")["paper"]["inputs"][0]["published"] == "papers/toy/appendix.tex"
     assert json.loads((tmp_path / "o/EXPORT.json").read_text())["paper_inputs_linked"] == ["appendix.tex"]
     html = (tmp_path / "o/index.html").read_text()
     assert "PUB.paper_inputs" in html and "vscode://" not in html
@@ -407,7 +411,7 @@ def test_a_reviewed_code_edit_outside_the_cited_spans_is_accepted_only_at_its_ha
     s = {**settings, "lean": {**settings["lean"], "code_edits": [review]}}
     r = run(toy, tmp_path / "o", s)
     assert r["lean_relations"]["code_edited"] == 1
-    files = {x["path"]: x for x in data_of(tmp_path / "o")["public"]["provenance"]["lean"]["files"]}
+    files = {x["path"]: x for x in manifest_of(tmp_path / "o")["lean"]["files"]}
     assert files["Toy/Defs.lean"]["relation"] == "code_edited" and files["Toy/Defs.lean"]["reason"] == review["reason"]
     f.write_text(f.read_text() + "-- changed after the review\n")                # control: another version
     with pytest.raises(ex.ExportError, match="reviews another version"):
@@ -589,3 +593,42 @@ def test_control_a_preview_keeps_its_banner(toy, settings, tmp_path):
     run(toy, tmp_path / "pre", dict(settings, label=PENDING))
     got = _overview(tmp_path / "pre")
     assert got["banner"] and got["text"].startswith(PENDING + " Preview: this page is a preview")
+
+
+def test_public_page_carries_no_digest(toy, settings, tmp_path):
+    """A public page shows no build panel and carries no digest of the Lean files or the paper's PDF, in its view or
+    its data; EXPORT.json keeps them. (The anchors keep their passages' text digests, which no view shows.)"""
+    out = tmp_path / "out"
+    run(toy, out, settings)
+    m, html = manifest_of(out), (out / "index.html").read_text()
+    digests = [f["sha256"] for f in m["lean"]["files"] if f.get("sha256")]
+    digests += [m["paper"]["pdf"]["sha256"]] if (m["paper"].get("pdf") or {}).get("sha256") else []
+    assert digests and all(len(x) == 64 for x in digests)
+    for x in digests:
+        assert x not in html, x
+    assert "provenance" not in data_of(out)["public"]
+    for gone in ("What this edition was built from", "What the marks were made against", "pubProvenancePanel"):
+        assert gone not in html, gone
+    assert not keys_named(data_of(out), "file_sha256")
+
+
+def keys_named(node, key, path=""):
+    """The paths in node where a dict has the key."""
+    if isinstance(node, dict):
+        return [path] * (key in node) + [p for k, v in node.items() for p in keys_named(v, key, f"{path}/{k}")]
+    if isinstance(node, list):
+        return [p for i, v in enumerate(node) for p in keys_named(v, key, f"{path}/{i}")]
+    return []
+
+
+def test_an_unlisted_lean_file_keeps_no_digest_on_the_page(toy, settings, tmp_path):
+    """A Lean location outside the published tree, listed as unlinked, shows its bare name and carries no digest
+    (2026-12-03: such locations kept their file_sha256, because the unlinked branch returned before the pop)."""
+    digest = json.loads((toy / "edition/statements.json").read_text())["definitions"]["double"]["file_sha256"]
+    out = tmp_path / "out"
+    run(toy, out, {**settings, "lean": {**settings["lean"],
+                                        "unlinked": [{"file": "Toy/Defs.lean", "reason": "not in the release"}]}})
+    data, html = data_of(out), (out / "index.html").read_text()
+    assert '"Toy/Defs.lean"' in html
+    assert digest not in html
+    assert not keys_named(data, "file_sha256")

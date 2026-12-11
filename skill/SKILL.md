@@ -1,6 +1,6 @@
 ---
 name: reading-edition
-description: Use for reading editions, the local pages that put each formal statement of a paper beside its frozen Lean text with a review ledger per reviewer. Use it whenever someone mentions a reading edition, a question, note or proposed simplification they made in one, asks you to check for new questions, answer them, rebuild, serve or refresh an edition, add a reviewer, export a ledger, or set up an edition for another paper with a Lean formalization.
+description: Use for reading editions, the local pages that put each formal statement of a paper beside its frozen Lean text with a review ledger per reviewer. Use it whenever someone mentions a reading edition, sends a question about one of its items (usually by message, often with a screenshot), asks you to answer it, rebuild, serve or refresh an edition, add a reviewer, export a ledger, or set up an edition for another paper with a Lean formalization.
 ---
 
 # Reading editions
@@ -115,6 +115,32 @@ with a pin per file and, for a non-interface item, a dated `status`. Do not edit
      with `cites`;
    - links to cited papers (`sources`);
    - the semantic dependency report (`semantic`).
+
+## A minimal edition
+
+When a paper is new and its Lean formalization has not started, a minimal edition is enough to read it result by
+result. It has three parts.
+
+- **Items are the paper's main results.** Supporting lemmas stay in the PDF.
+- **A Lean statement matching each result; a proof is optional.**
+  - Write one proposition per result (`def name : Prop`) with the definitions it needs, compiled against Mathlib with
+    no message, no `sorry` and no axiom.
+  - List the choices each statement makes where the paper leaves one open, and say what part of the result it does
+    not state. Show it facing the paper's statement (`bridges`).
+  - Prove one small fact that exercises the definitions on a concrete case. With nothing else proved, a sign error in
+    a definition gives no error from Lean.
+  - Say on the overview that the statements are not proved.
+- **An interactive figure for each result** (`explore`), led by a plot or geometric figure that a continuous slider
+  visibly moves, with its controls on screen and no inner scroll.
+  - A figure shows samples. Label ranges and maxima as sampled and name the grid.
+  - Never read exactness off a drawing: a blank chart, or a number below a display threshold, is not a zero, and one
+    entry on one slice is not a statement about all of them. State the threshold the drawing uses.
+  - Say that a figure does not establish the result.
+- **A main results section:** `page.main_results` (grouped links to the items) and an overview summary that states
+  each result in plain words, hypotheses included, with a link to its item.
+
+Left out unless asked for: supporting results as items, Lean proofs, narrated comparisons, playgrounds and a public
+export. Have someone other than the writer compare each Lean statement with the paper before the edition is relied on.
 
 ## Rules
 

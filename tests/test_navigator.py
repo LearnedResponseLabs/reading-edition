@@ -69,7 +69,7 @@ def test_public_export_drops_navigation(linked):
     ed, _, _, _ = linked
     build(ed, reports=False)
     data = page_data(ed)
-    public = public_data(ed, data, {}, {}, 'reader', None, {}, '', 'preview', '', [])
+    public = public_data(ed, data, {}, {}, 'reader', {}, '', 'preview', '', [])
     assert public['navigator'] is None, 'public export retained private navigator data'
     assert data['navigator'] is not None
 

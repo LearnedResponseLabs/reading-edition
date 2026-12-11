@@ -312,6 +312,102 @@ def test_control_drives_check_misses_an_expect_the_numbers_do_not_meet(narrated)
     assert res["bad"] == 1 and len(misses) == 1 and "total should be 7, is 6" in misses[0]["why"], misses
 
 
+def expected_steps(data):
+    """Each beat's steps, from the page's data alone: the track's sets since its start or its last set.initial (empty
+    sets left out), and each earlier sweep's end."""
+    out = []
+    for t in data["tracks"]:
+        steps = []
+        for b in t["beats"]:
+            d = b.get("drive") or {}
+            own = {k: v for k, v in (d.get("set") or {}).items() if k != "initial"}
+            if (d.get("set") or {}).get("initial"):
+                steps = []
+            if own:
+                steps = steps + [own]
+            out.append((t["id"], steps))
+            if d.get("sweep"):
+                steps = steps + [{d["sweep"]["key"]: d["sweep"]["to"]}]
+    return out
+
+
+def page_data(path):
+    text = path.read_text()
+    return json.loads(text[text.index("{"):text.rindex("}") + 1])
+
+
+def test_synthetic_beats_carry_their_tracks_steps(narrated):
+    pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+    from reading_edition.snapshot import ARGS, find_browser
+    ed = Edition(narrated)
+    build(ed)
+    folder = ed.output / "narrated"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(executable_path=find_browser(), args=ARGS)
+            for item in ("S01", "INT1"):
+                p = b.new_page()
+                p.goto(f"http://127.0.0.1:{server.server_port}/narration/{item}/index.html")
+                p.wait_for_function("window.PILOT_PLAYER && document.getElementById('caption').textContent.length > 0")
+                got = p.evaluate("PILOT_PLAYER.all.map(q => [q.t.id, q.steps])")
+                want = expected_steps(page_data(narrated / f"narration/{item}/data.js"))
+                assert [tuple(x) for x in got] == want, (item, got, want)
+                p.close()
+            b.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+    # the example has a sweep that is not the last step of what came before: S01 math's third beat
+    assert expected_steps(page_data(narrated / "narration/S01/data.js"))[2] == ("math", [{"each": 3}, {"each": 1}])
+
+
+def coupled(narrated):
+    """The example figure with a rule like a path's: setting groups sets each to groups + 1. INT1's beats that set
+    groups to 3 therefore show 3 groups of 4, and the beat that states its total states 12."""
+    f = narrated / "narration/figure/index.html"
+    text = f.read_text()
+    ruled = text.replace("function rule(next,key){}", "function rule(next,key){if(key==='groups')next.each=Math.min(5,next.groups+1);}", 1)
+    assert ruled != text
+    f.write_text(ruled)
+    d = narrated / "narration/INT1/data.js"
+    text = d.read_text()
+    restated = text.replace('"total": 9', '"total": 12', 1)
+    assert restated != text
+    d.write_text(restated)
+
+
+def test_synthetic_a_figure_whose_rule_moves_a_slider_shows_the_state_its_track_reached(narrated):
+    pytest.importorskip("playwright")
+    from tools.check_drives import check
+    coupled(narrated)
+    ed = Edition(narrated)
+    build(ed)
+    res = check(ed.output / "narrated", ["narration/INT1/index.html"], report=lambda line: None)
+    assert res["bad"] == 0, res
+
+
+def test_control_without_steps_a_figure_whose_rule_moves_a_slider_refuses_the_flat_state(narrated, tmp_path, monkeypatch):
+    pytest.importorskip("playwright")
+    from reading_edition import build as buildmod
+    from tools.check_drives import check
+    coupled(narrated)
+    player = tmp_path / "player"
+    shutil.copytree(buildmod.PLAYER, player)
+    js = (player / "player.js").read_text()
+    flat = js.replace("steps:ONE?undefined:q.steps,", "", 1)
+    assert flat != js
+    (player / "player.js").write_text(flat)
+    monkeypatch.setattr(buildmod, "PLAYER", player)
+    ed = Edition(narrated)
+    build(ed)
+    res = check(ed.output / "narrated", ["narration/INT1/index.html"], report=lambda line: None)
+    whys = [m["why"] for m in res["pages"][0]["misses"]]
+    assert res["bad"] == 1 and len(whys) == 2 and all("These values conflict" in w for w in whys), whys
+
+
 def test_control_a_player_that_does_not_hold_fails_the_row_check(narrated, tmp_path, monkeypatch):
     pytest.importorskip("playwright")
     from reading_edition import build as buildmod

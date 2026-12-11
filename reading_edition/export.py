@@ -448,7 +448,8 @@ def rewrite_lean(data, tree):
         f = node.get("file")
         if not (isinstance(f, str) and f.endswith(".lean")):
             return
-        try:
+        node.pop("file_sha256", None)   # the page shows no digest, of a published file or an unlisted one; EXPORT.json
+        try:                            # lists each published file's
             pub, unl = tree.public_path(f)
         except KeyError as e:
             problems.append((path, str(e)))
@@ -473,8 +474,6 @@ def rewrite_lean(data, tree):
             except KeyError as e:
                 problems.append((path, str(e)))
         node["file"] = pub
-        if "file_sha256" in node:
-            node["file_sha256"] = tree.used[pub]["sha256"]
 
     def visit(node, path, hint=None):
         if isinstance(node, dict):
@@ -771,7 +770,7 @@ def public_narrated(ed, spec, private, known):
     return nar, files, code
 
 
-def public_data(ed, data, public, marks, reader, provenance, repo, paper_url, mode, banner, unlinked):
+def public_data(ed, data, public, marks, reader, repo, paper_url, mode, banner, unlinked):
     """The page's data for a public page: the working edition's parts removed, the marks and addresses added."""
     D = copy.deepcopy(data)
     ver = str(D.get("engine") or __version__).split(" ")[0]
@@ -797,7 +796,7 @@ def public_data(ed, data, public, marks, reader, provenance, repo, paper_url, mo
     for s in D.get("sittings") or []:
         s["read"], s["todo"], s["minutes"] = "", [], 0
     D["public"] = {"mode": mode, "reader": reader, "marks": marks, "paper_url": paper_url, "repo": repo,
-                   "unlinked": unlinked, "provenance": provenance, "banner": banner}
+                   "unlinked": unlinked, "banner": banner}
     D["config"] = dict(D.get("config") or {})
     return D
 
@@ -914,7 +913,7 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
         reader = {"handle": reviewer, "label": reader_cfg.get("label", "the reviewer"), "name": reader_cfg.get("name")}
         # With a review note the page carries no mark, date, count or reviewer: certification stays the release rule.
         shown_marks, shown_reader = ({}, {"handle": "", "label": "", "name": None}) if review else (marks, reader)
-        D = public_data(ed, data, public, shown_marks, shown_reader, {}, None, paper_url, mode, banner, [])
+        D = public_data(ed, data, public, shown_marks, shown_reader, None, paper_url, mode, banner, [])
         if review:
             D["public"]["review"] = review
         # the producer's public narrations (`export.narrated`); without it the public page has none
@@ -980,7 +979,8 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
                 unmatched.append(d["path"])
         if unmatched:
             warnings.append("settings paths that matched nothing: " + ", ".join(unmatched))
-        # provenance: what the marks were made against
+        # provenance: what the marks were made against. It goes to EXPORT.json, not the page, which shows no build
+        # panel and no digest of the paper or the Lean files.
         pmap = receipt.path_map(ed, receipt_paths(ed, public))
         paper = {}
         if ed.has_paper:
@@ -1013,7 +1013,7 @@ def export(ed, out, reviewer=None, public=None, require_certified=False, repo_ur
                       + ("" if repo_url else "The Lean repository's address is not set, so Lean files are named but not linked. ")
                       ).strip()
         banner = " ".join(x for x in (label, banner) if x)   # the label first, in either mode
-        D["public"].update({"banner": banner, "provenance": provenance, "unlinked": sorted(tree.unlinked),
+        D["public"].update({"banner": banner, "unlinked": sorted(tree.unlinked),
                             "repo": {"url": repo_url, "tag": tree.tag} if repo_url else None,
                             "paper_source": paper_source, "paper_inputs": paper_inputs})
         D["config"].setdefault("title", ed.title)
