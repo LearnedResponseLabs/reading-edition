@@ -194,6 +194,11 @@ JSON object. `reading_edition.build.narrated_page(player, title, sitting)` retur
 | `music` | `{pieces: [{n, audio, seconds}], duck_db, credit, label}`: music under the voice, optional |
 | `voice` | `{credit}`: the voice's credit, shown beside the music's when a beat has audio |
 
+The player lays the Lean text out for the width of its pane (`leanLayout`): a declaration with a line too long for the
+pane, or packed flat at one or two indents, is broken at its outermost operators and binders and indented by nesting.
+Only white space changes, the character offsets below stay those of `lean` as written, and a text that fits is shown as
+written.
+
 Three track IDs have a meaning: `math` shows only the written statement, `lean` only the Lean, and `compare` both;
 inside an edition, `compare` is cued first. Other IDs show both sides.
 

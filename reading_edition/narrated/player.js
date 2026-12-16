@@ -13,6 +13,141 @@ function unlock(){for(const el of [...UNLOCK]){UNLOCK.delete(el);UNLOCKED.add(el
 const relock=el=>{UNLOCKED.delete(el);UNLOCK.add(el);};
 for(const type of ['click','touchend','keydown'])document.addEventListener(type,e=>{if(e.isTrusted&&UNLOCK.size)unlock();},true);
 const toUnlock=el=>{if(!UNLOCKED.has(el))UNLOCK.add(el);};
+// Lean text laid out for the width it has. A page's Lean text carries line breaks chosen for one width; in a narrower
+// pane the browser broke each of those lines again, at any space and with no indent, and the nesting was lost. This
+// sets the text again for `cols` characters: only white space changes, every other character stays in order. A piece
+// that does not fit its line breaks at its loosest operators first (a chain of ∧ or ∨ one part to a line, the others
+// filled), a binder's body goes under its binder, and each level of nesting indents by two. Returns the text and, for
+// each character of the source, its place in it (a beat's Lean spans are places in the source).
+const LEAN_HEAD=/^(?:variable|theorem|lemma|def|abbrev|noncomputable|instance|structure|class|inductive|example|open|namespace|section|end|universe|axiom|set_option|private|protected|local|scoped|@\[|\/--|\/-|--)/;
+const LEAN_BINDER=/^(?:fun|λ|∀|∃!?|∑'?|∏'?|⨆|⨅|⋃|⋂|∫)/u,LEAN_OPEN='([{⟨⟦⌊⌈',LEAN_CLOSE=')]}⟩⟧⌋⌉';
+// Propositions that open a statement after a chain of lets, where a page's text joined the two lines.
+const LEAN_PROP=/^(?:Has(?:Strict)?(?:F?Deriv|Gradient)At|(?:Strict)?(?:Convex|Concave|Mono|Anti)On|Is(?:Open|Closed|Compact)|Continuous(?:On|At)?|Topology\.Is\w+|Set\.(?:InjOn|BijOn|SurjOn|MapsTo)|Function\.(?:In|Sur|Bi)jective)$/;
+const LEAN_OPS=[[';'],[','],['↔'],['∨'],['∧'],['→'],['=','≠','≤','<','≥','>','∈','∉','⊆','⊂','≃','≃ₜ','≃ₗ','≡','∣','≪','⟶','=ᶠ','≤ᵐ','=ᵐ'],['∪','∩','\\','⊔','⊓'],['+','-','++','::'],['*','/','•','∘','×','×ˢ','⬝ᵥ','*ᵥ','ᵥ*','%','//']];
+function leanLayout(src,cols){
+ const chunks=[];   // atoms, then runs without white space between them
+ for(const m of src.matchAll(/\S+/g)){const pre=src.slice(chunks.length?chunks[chunks.length-1].to:0,m.index);chunks.push({s:m[0],from:m.index,to:m.index+m[0].length,nl:(pre.match(/\n/g)||[]).length,col:m.index-src.lastIndexOf('\n',m.index-1)-1});}
+ const at=new Int32Array(src.length+1).fill(-1);let out='',col=0,lineInd=0;
+ const W=s=>[...s].length;   // a character beyond the first plane is one column
+ const put=(s,from)=>{for(let i=0;i<s.length;i++)at[from+i]=out.length+i;out+=s;col+=W(s);};
+ const nl=ind=>{out=out.replace(/ +$/,'')+'\n'+' '.repeat(ind);col=lineInd=ind;},sp=()=>{out+=' ';col++;};
+ // The tree: a sequence of runs, each a list of words and groups; a group is a bracket and its sequence.
+ function tree(list){
+  const root={seq:[]},stack=[root];
+  for(const c of list){let run=null,word='',wf=0;
+   const top=()=>stack[stack.length-1],need=()=>{if(!run){run={parts:[],nl:c.nl,col:c.col,first:c.from};top().seq.push(run);}return run;};
+   const flush=()=>{if(word){need().parts.push({w:word,from:wf});word='';}};
+   for(let i=0;i<c.s.length;i++){const ch=c.s[i];
+    if(LEAN_OPEN.includes(ch)){flush();const g={open:ch,from:c.from+i,seq:[],close:'',to:0,up:need()};run.parts.push(g);stack.push(g);run=null;}
+    else if(LEAN_CLOSE.includes(ch)&&stack.length>1){flush();const g=stack.pop();g.close=ch;g.to=c.from+i;run=g.up;}
+    else{if(!word)wf=c.from+i;word+=ch;}}
+   flush();}
+  return stack.length===1?root.seq:null;   // brackets that do not match: not for us
+ }
+ const wOf=x=>x.width??(x.width=x.w!=null?W(x.w):1+seqW(x.seq)+(x.close?1:0)),runW=r=>r.width??(r.width=r.parts.reduce((t,p)=>t+wOf(p),0));
+ const seqW=q=>q.reduce((t,r,i)=>t+runW(r)+(i?1:0),0);
+ const word=r=>r&&r.parts.length===1&&r.parts[0].w!=null?r.parts[0].w:null,last=r=>{const p=r.parts[r.parts.length-1];return p.w!=null?p.w:'';};
+ const isLet=r=>/^(?:let|letI|haveI)$/.test(word(r)||'');
+ const head=r=>r.parts[0].w||'',binder=r=>LEAN_BINDER.test(head(r))&&(!/^fun./.test(head(r))),op=r=>{const w=word(r);return w!=null&&LEAN_OPS.some(l=>l.includes(w));};
+ const flatPart=p=>{if(p.w!=null)put(p.w,p.from);else{put(p.open,p.from);flat(p.seq);if(p.close)put(p.close,p.to);}};
+ const flatRun=r=>r.parts.forEach(flatPart),flat=q=>q.forEach((r,i)=>{if(i)sp();flatRun(r);});
+ const cap=ind=>Math.min(ind,Math.floor(cols*0.45)),fits=(q,tail)=>!hard(q)&&col+seqW(q)+tail<=cols;
+ const hard=q=>q.hard??(q.hard=q.some((r,i)=>(i&&starts(q,i))||r.parts.some(p=>p.seq&&hard(p.seq))));
+ // A line that must start at run i: a `let` after something, and what follows a chain of lets (its own line, no
+ // deeper than the let, in the source, after a complete term), or a ∀ or ∃ where no term can take one.
+ function starts(q,i){const r=q[i],w=word(r),pr=q[i-1];
+  const f=q.findIndex(x=>word(x)==='if');   // past an `if`, only a line no deeper than the let before it: the rest is in a branch
+  if(f>=0&&i>f){const k=q.slice(0,f).findIndex(isLet);return k>=0&&r.nl>0&&r.col<=q[k].col&&!/^(?:then|else)$/.test(w||'')&&!op(r)&&!op(pr);}
+if(isLet(q[i])||w==='have'&&q.slice(0,i).some(isLet))return true;
+  let k=i-1;while(k>=0&&!isLet(q[k]))k--;if(k<0||/[;,]$/.test(last(pr)))return k>=0&&/;$/.test(last(pr));
+  if(op(pr)||op(r)||/^(?::=|:|=>|↦|\||then|else|from)$/.test(word(pr)||'')||/^(?::=|:|=>|↦|\||then|else)$/.test(word(r)||''))return false;
+  return (/^[∀∃]/u.test(head(r))||w==='if'||LEAN_PROP.test(w||''))&&word(pr)!=='¬'||r.nl>0&&r.col<=q[k].col&&q[k].nl>0;}
+ // `ind` is where a continuation line goes. A group's content goes two further in; a piece that starts a line has its own
+ // continuations two further in; a piece that stays on its line keeps the line's.
+ function run(r,ind,tail){   // one run: its words as they are, its groups opened as needed
+  if(col+runW(r)+tail<=cols&&!r.parts.some(p=>p.seq&&hard(p.seq))){flatRun(r);return;}
+  r.parts.forEach((p,i)=>{const after=r.parts.slice(i+1).reduce((t,x)=>t+(x.w!=null?W(x.w):1),0);
+   if(p.w!=null){put(p.w,p.from);return;}
+   put(p.open,p.from);seq(p.seq,cap(Math.max(ind,lineInd+2)+(lineInd+2>ind?0:lineInd===ind?2:0)),after+tail+1);if(p.close)put(p.close,p.to);});
+ }
+ // How much of a piece must stand on the line it starts on: up to the end of a binder's head, else its first word.
+ function lead(q){
+  if(!q.length)return 0;const r=q[0];
+  if(binder(r)){const e=headEnd(q);return e>=0?seqW(q.slice(0,e+1)):runW(r);}
+  let w=0;for(const p of r.parts){if(p.w!=null){w+=W(p.w);continue;}return w+1+lead(p.seq);}
+  return w;
+ }
+ const headEnd=q=>q.findIndex(r=>/^(?:fun|λ)/.test(head(q[0]))?/^(?:=>|↦)$/.test(word(r)||''):last(r).endsWith(','));
+ // Where the loosest split of a sequence is: after each operator of the loosest level outside a binder's body.
+ function split(q){
+  let stop=q.length;for(let i=0;i<q.length;i++)if(binder(q[i])||word(q[i])==='if'||isLet(q[i])){stop=i;break;}
+  for(const [lv,ops] of LEAN_OPS.entries()){const cut=[];
+   for(let i=0;i<Math.min(stop,q.length-1);i++)if(lv<2?last(q[i]).endsWith(ops[0]):ops.includes(word(q[i])))cut.push(i+1);
+   if(cut.length)return {cut,all:lv===0||lv===2||lv===3||lv===4};}
+  return {cut:q.map((_,i)=>i).slice(1,stop+1).filter(i=>i<q.length),all:false};
+ }
+ const body=(q,ind,tail,own)=>{   // what follows a binder, a colon or := : on the line if it fits, else under it
+  if(!q.length)return;if(fits(q,tail+1)){sp();flat(q);return;}
+  if(own||(ind+seqW(q)+tail<=cols&&!hard(q))||col+1+lead(q)>cols||col>cols*0.7)fresh(q,ind,tail);else{sp();seq(q,ind,tail);}};
+ const fresh=(q,ind,tail)=>{if(col===ind&&lineInd===ind&&/\n *$/.test(out)){seq(q,cap(ind+2),tail);return;}nl(ind);seq(q,cap(ind+2),tail);};
+ function seq(q,ind,tail){
+  if(!q.length)return;if(fits(q,tail)){flat(q);return;}
+  if(word(q[0])==='if'){const th=q.findIndex(r=>word(r)==='then');let e=-1,n=0;
+   for(let i=1;i<q.length;i++){const w=word(q[i]);if(w==='if')n++;else if(w==='else'){if(!n){e=i;break;}n--;}}
+   if(th>0&&e>th){const c=q.slice(0,e),b=col>lineInd&&!/\s$/.test(out)?Math.min(col,ind):ind;if(!hard(c)&&col+seqW(c)<=cols)flat(c);else{seq2(q.slice(0,th),b,0);nl(b);seq(q.slice(th,e),b,0);}nl(b);seq(q.slice(e),b,tail);return;}}
+  const at0=q.map((_,i)=>i).filter(i=>i&&starts(q,i));   // lines that must start anew
+  if(at0.length){const inl=out!==''&&!/[\s]$/.test(out),base=lineInd===col?col:inl&&isLet(q[0])?Math.min(col,ind):ind;if(col!==lineInd&&!inl&&isLet(q[0]))nl(base);
+   let a=0;for(const b of [...at0,q.length]){if(a)nl(base);const p=q.slice(a,b);p.hard=p.some(r=>r.parts.some(x=>x.seq&&hard(x.seq)));seq(p,cap(base+2),b===q.length?tail:0);a=b;}return;}
+  if(q.length>1&&op(q[q.length-1])){const o=q[q.length-1];seq(q.slice(0,-1),ind,runW(o)+1+tail);sp();flatRun(o);return;}   // an operator stays with what it follows
+  const w0=word(q[0])||'';
+  if(binder(q[0])){const end=headEnd(q);if(end>=0){const n=out.lastIndexOf('\n');fill(q.slice(0,end+1),ind,0);body(q.slice(end+1),ind,tail,out.lastIndexOf('\n')!==n);return;}}
+  if(isLet(q[0])||w0==='have'){const e=q.findIndex(r=>word(r)===':=');if(e>0&&e<q.length-1){fill(q.slice(0,e+1),ind,0);body(q.slice(e+1),ind,tail,false);return;}}
+  if(w0==='then'||w0==='else'){flatRun(q[0]);body(q.slice(1),cap(ind+2),tail,false);return;}
+  const k=q.findIndex((r,i)=>i&&i<q.length-1&&/^(?::|\||:=|\/\/)$/.test(word(r)||'')&&!q.slice(0,i).some(x=>binder(x)||op(x)&&!/^[→×]$/.test(word(x))));
+  if(k>0){fill(q.slice(0,k+1),ind,0);body(q.slice(k+1),ind,tail,false);return;}
+  const {cut,all}=split(q);if(!cut.length){q.forEach((r,i)=>{if(i)sp();run(r,ind,i===q.length-1?tail:0);});return;}
+  const app=!all&&!op(q[cut[0]-1])&&!/[;,]$/.test(last(q[cut[0]-1]));let a=0,bent=false;
+  for(const b of [...cut,q.length]){const p=q.slice(a,b),t=b===q.length?tail:0,w=seqW(p)+t,far=col+1+lead(p)>cols||col>cols*0.6;
+   const was=out.lastIndexOf('\n');if(a){if(all||hard(p)||bent&&!app&&col+1+w>cols){fresh(p,ind,t);a=b;continue;}
+    if(app&&b<q.length){const rest=q.slice(a),v=seqW(rest)+tail;if(!hard(rest)&&col+1+v>cols&&ind+v<=cols&&v<cols*0.5){nl(ind);flat(rest);return;}}   // the last arguments stay together
+    if(col+1+w>cols||hard(p)){if(far||ind+w<=cols&&!hard(p)){fresh(p,ind,t);a=b;continue;}}sp();}
+   else if(col>lineInd&&col-lineInd>cols*0.3&&col+w>cols&&ind+w<=cols&&ind<col&&!hard(p)){if(out.endsWith(' ')){fresh(p,ind,t);a=b;continue;}}
+   seq(p,ind,t);bent=out.lastIndexOf('\n')!==was;a=b;}
+ }
+ const seq2=(q,ind,tail)=>{flatRun(q[0]);sp();seq(q.slice(1),cap(ind+2),tail);};   // `if` and its condition
+ const fill=(q,ind,tail)=>q.forEach((r,i)=>{if(i){const t=i===q.length-1?tail:/^(?:=>|↦|:|:=)$/.test(word(q[i+1])||'')?1+runW(q[i+1]):0;if(col+1+runW(r)+t<=cols||ind+runW(r)+t>cols&&col+1+lead([r])<=cols&&col<cols*0.6)sp();else nl(ind);}run(r,ind,i===q.length-1?tail:0);});
+ // One declaration: its name, its binders at four, its statement at two.
+ function decl(q){
+  const c=q.findIndex((r,i)=>i&&word(r)===':'),e=q.findIndex((r,i)=>i&&word(r)===':='),end=c>0&&(e<0||c<e)?c:e>0?e:q.length;
+  const name=q.findIndex((r,i)=>i>0&&!/^(?:noncomputable|private|protected|theorem|lemma|def|abbrev|instance|example|variable)$/.test(word(r)||''));
+  const h=q.slice(0,end),bs=Math.max(1,name+(word(q[0])==='variable'||!h[name]||h[name].parts[0].seq?0:1));
+  fill(h.slice(0,bs),4,0);
+  h.slice(bs).forEach((r,i,l)=>{const t=i===l.length-1&&end<q.length?1+runW(q[end]):0,w=runW(r);if(i===0?w+h.slice(bs).length*1+seqW(h.slice(bs))+col>cols:(col+1+w+t>cols||l[i-1].wide)){nl(4);}else sp();r.wide=col+w+t>cols;run(r,4,t);});
+  if(end>=q.length)return;sp();flatRun(q[end]);
+  const rest=q.slice(end+1),z=end===c?rest.findLastIndex(r=>word(r)===':='):-1,letAt=rest.some((r,i)=>i<z&&isLet(r));
+  const st=z>=0&&(!letAt||z===rest.length-1)?rest.slice(0,z):rest,tl=z>=0&&st.length===z?rest.slice(z):[];
+  if(st.length)body(st,2,tl.length===1?3:0,true);
+  if(tl.length){sp();flatRun(tl[0]);body(tl.slice(1),2,0,true);}
+ }
+ // Declarations: from a line that starts one to the next. Text whose lines mean something (comments, fields, match
+ // arms, tactic blocks) keeps its lines, each long one continued under itself.
+ const lines=[];for(const c of chunks){if(!lines.length||c.nl)lines.push([]);lines[lines.length-1].push(c);}
+ const blocks=[];for(const l of lines){const b=blocks[blocks.length-1];if(!b||l[0].nl>1||l[0].col===0&&LEAN_HEAD.test(l[0].s)||b.open)blocks.push({lines:[l]});else b.lines.push(l);const n=blocks[blocks.length-1];n.open=/^@\[/.test(l[0].s)&&n.lines.length===1&&l.length===1;}
+ let first=true;
+ for(const b of blocks){if(!first){out+='\n'.repeat(b.lines[0][0].nl-1);nl(0);}first=false;
+  const wide=b.lines.some(l=>l[0].col+(l[l.length-1].to-l[0].from)>cols),list=b.lines.flat(),q=tree(list);
+  const keeps=!q||/^(?:\/-|--)/.test(list[0].s)||b.lines.some(l=>/^(?:\||·|--)/.test(l[0].s)&&l[0].s!=='||')||list.some(c=>/^(?:structure|class|inductive|where|by|do|calc|match|--|\/-)/.test(c.s)&&/^(?:structure|class|inductive|where|by|do|calc|match|--.*|\/-.*)$/.test(c.s));
+  // packed: many lines at one or two indents, which hide the nesting even where they fit
+  const packed=b.lines.length>=8&&new Set(b.lines.map(l=>l[0].col)).size<=2;
+  if((wide||packed)&&!keeps){decl(q);continue;}
+  if(wide&&/^\/-/.test(list[0].s)&&/-\/$/.test(list[list.length-1].s)){list.forEach((c,j)=>{if(j){if(col+1+W(c.s)>cols)nl(0);else sp();}put(c.s,c.from);});continue;}   // a comment is prose
+  b.lines.forEach((l,i)=>{const ind=wide?cap(l[0].col):l[0].col;if(i)nl(ind);else if(ind){out+=' '.repeat(ind);col=lineInd=ind;}
+   l.forEach((c,j)=>{if(j){const gap=c.from-l[j-1].to;if(wide&&col+gap+W(c.s)>cols)nl(cap(ind)+2);else{out+=' '.repeat(gap);col+=gap;}}put(c.s,c.from);});});
+ }
+ // white space: the place after the character before it
+ let p=0;for(let i=0;i<=src.length;i++){if(at[i]<0)at[i]=p;else p=at[i]+1;}
+ return {text:out,at};
+}
 // mount(R, P, O): R is the document (a narrated page of its own) or a shadow root that inline() fills inside a reading
 // edition's page (O.host, O.base for relative paths, O.onState in place of messages to the embedding frame).
 function mount(R,P,O){
@@ -48,7 +183,31 @@ function info(after,note,text){note.hidden=true;if(!text)return;note.textContent
  b.addEventListener('click',()=>{note.hidden=!note.hidden;b.setAttribute('aria-expanded',String(!note.hidden));});after.append(' ',b);}
 $('w-tag').textContent=P.written_tag;$('written').innerHTML=P.written;info($('w-tag'),$('w-note'),P.written_note);
 if(P.lean_tag)$('l-tag').textContent=P.lean_tag;
-const leanText=document.createTextNode(P.lean);$('lean').appendChild(leanText);$('l-where').textContent=P.lean_where;{const n=document.createElement('span');n.className='more';$('l-where').append(n);info($('l-where'),n,P.lean_note);$('l-where').append(n);}
+const leanText=document.createTextNode(P.lean);$('lean').appendChild(leanText);let leanAt=null,leanCols=0;
+$('l-where').textContent=P.lean_where;{const n=document.createElement('span');n.className='more';$('l-where').append(n);info($('l-where'),n,P.lean_note);$('l-where').append(n);}
+// The Lean text is laid out for the columns its pane has (leanLayout), and again when they change. leanRects is a
+// beat's Lean span, a place in P.lean, as the rectangles of its lines as laid out, each without its indent.
+function columns(pre){
+ const s=document.createElement('span');s.textContent='0'.repeat(40);s.style.cssText='position:absolute;visibility:hidden;white-space:pre';pre.append(s);const w=s.getBoundingClientRect().width/40;s.remove();
+ const cs=getComputedStyle(pre),room=pre.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0);return w>0&&room>0?Math.max(24,Math.floor(room/w+0.01)):0;
+}
+function layLean(){
+ const pre=$('lean');if(ROWS||!pre.getClientRects().length)return;const n=columns(pre);if(!n||n===leanCols)return;leanCols=n;
+ leanAt=layInto(pre,leanText,P.lean,n).at;
+}
+// A symbol from a fallback font can be wider than a column, so the layout is tried a few columns narrower until no line
+// wraps. A word longer than the pane never fits: the first layout then stands, and the browser breaks that word.
+function layInto(pre,node,src,n){
+ const set=r=>{if(node.data!==r.text)node.data=r.text;return r;},first=set(leanLayout(src,n));let r=first;
+ const ws=pre.style.whiteSpace;pre.style.whiteSpace='pre';
+ for(let k=1;k<=5&&pre.scrollWidth>pre.clientWidth;k++)r=set(leanLayout(src,n-k));
+ if(pre.scrollWidth>pre.clientWidth)r=set(first);pre.style.whiteSpace=ws;return r;
+}
+function leanRects(x,y){
+ const t=leanText.data;let a=leanAt?leanAt[x]:x,b=y>x?(leanAt?leanAt[y-1]:y-1)+1:a;const out=[],r=document.createRange();
+ while(a<b){while(a<b&&/\s/.test(t[a]))a++;let e=t.indexOf('\n',a);if(e<0||e>b)e=b;if(e>a){r.setStart(leanText,a);r.setEnd(leanText,e);out.push(...rectsOf(r));}a=e+1;}
+ return out;
+}
 // One Lean text longer than the screen (P.lean_box, an item's opt-in, 2026-11-25). Except on a touch screen, the Lean
 // text sits in a box of its own that scrolls, sized so that the written statement and the box are on screen together:
 // within the Lean pane on a wide page of its own, within the window on a page laid out narrow (an edition's frame).
@@ -96,13 +255,13 @@ function fitBox(){
  if(!LB)return;const pre=$('lean');pre.style.removeProperty('max-height');B.classList.remove('lean-box');lb.on=false;
  for(const d of R.querySelectorAll('#defs .def')){d.style.removeProperty('line-height');d.style.removeProperty('font-size');}
  if(!lbActive())return;
- B.classList.add('lean-box');   // with the scroll bar's gutter, which may rewrap the text
+ B.classList.add('lean-box');layLean();   // with the scroll bar's gutter, which narrows the text
  const pane=Q('.lean-panel');let over;
  if(SA&&!narrow())over=pane.scrollHeight-pane.clientHeight;
  else{const top=Math.min(...[Q('.written-panel'),pane].filter(e=>e.getClientRects().length).map(e=>e.getBoundingClientRect().top));
   over=pane.getBoundingClientRect().bottom-top-(visibleBottom()-16);}
  const g=lineGeom(),m=Math.max(4,tallestSpan(g)+1,Math.floor((pre.clientHeight-over-2-g.pads)/g.lh));
- if(over<=1||m>=g.lines){B.classList.remove('lean-box');return;}
+ if(over<=1||m>=g.lines){B.classList.remove('lean-box');layLean();return;}
  pre.style.maxHeight=(m*g.lh+g.pads+g.borders)+'px';lb.on=true;
  // On a page of its own at desktop width the page does not scroll: definition cards still too tall for what the pane
  // leaves beside the box at its least height are set closer, line height 1.5 down to 1.3, then smaller, down to 11 px,
@@ -115,9 +274,9 @@ function fitBox(){
 }
 // The tallest Lean span of any beat, in lines as the text is laid out in the box.
 function tallestSpan(g){
- const pre=$('lean'),y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop,r=document.createRange();let t=0;
- for(const tr of P.tracks)for(const b of tr.beats)for(const [x,y] of leanSpans(b)){r.setStart(leanText,x);r.setEnd(leanText,y);
-  const ls=rectsOf(r).map(q=>Math.floor(((q.top+q.bottom)/2-y0)/g.lh));if(ls.length)t=Math.max(t,Math.max(...ls)-Math.min(...ls)+1);}
+ const pre=$('lean'),y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop;let t=0;
+ for(const tr of P.tracks)for(const b of tr.beats)for(const [x,y] of leanSpans(b)){
+  const ls=leanRects(x,y).map(q=>Math.floor(((q.top+q.bottom)/2-y0)/g.lh));if(ls.length)t=Math.max(t,Math.max(...ls)-Math.min(...ls)+1);}
  return t;
 }
 // The beat's Lean spans as the lines they cover, grouped in order into views of the box's lines less one line of margin
@@ -126,8 +285,8 @@ function tallestSpan(g){
 function planViews(beat){
  lb.k=0;lb.views=[{top:0,spans:leanSpans(beat).map((_,i)=>i)}];if(!lb.on)return;
  const pre=$('lean'),g=lineGeom(),m=Math.round((pre.clientHeight-g.pads)/g.lh),max=pre.scrollHeight-pre.clientHeight,cap=Math.max(1,m-2),
-  y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop,r=document.createRange(),line=y=>Math.floor((y-y0)/g.lh);
- const ss=leanSpans(beat).map(([x,y],i)=>{r.setStart(leanText,x);r.setEnd(leanText,y);const ls=rectsOf(r).map(q=>line((q.top+q.bottom)/2));
+  y0=pre.getBoundingClientRect().top+pre.clientTop-pre.scrollTop+g.padTop,line=y=>Math.floor((y-y0)/g.lh);
+ const ss=leanSpans(beat).map(([x,y],i)=>{const ls=leanRects(x,y).map(q=>line((q.top+q.bottom)/2));
   return ls.length?{i,a:Math.min(...ls),b:Math.max(...ls)}:null;}).filter(Boolean).sort((p,q)=>p.a-q.a);
  const groups=[];
  for(const s of ss){const q=groups[groups.length-1];if(q&&Math.max(q.b,s.b)-q.a+1<=cap){q.b=Math.max(q.b,s.b);q.spans.push(s.i);}else groups.push({a:s.a,b:s.b,spans:[s.i]});}
@@ -201,9 +360,9 @@ function boxSchedule(q,mine,offset){
 function refitBox(){if(!LB||!current)return;const k=lb.k,pre=$('lean'),keep=pre.scrollTop;fitBox();if(lb.on)pre.scrollTop=keep;planViews(current.b);leanView(Math.min(k,lb.views.length-1),false);}
 function paintMarks(){
  if(!LB)return;let up=false,down=false;
- if(lb.on&&current&&Q('.lean-panel').getClientRects().length){const c=leanClip(),r=document.createRange();
-  for(const [x,y] of leanSpans(current.b)){r.setStart(leanText,x);r.setEnd(leanText,y);
-   for(const q of mergeLines(rectsOf(r))){const seen=Math.min(q.bottom,c.bottom)-Math.max(q.top,c.top);
+ if(lb.on&&current&&Q('.lean-panel').getClientRects().length){const c=leanClip();
+  for(const [x,y] of leanSpans(current.b)){
+   for(const q of mergeLines(leanRects(x,y))){const seen=Math.min(q.bottom,c.bottom)-Math.max(q.top,c.top);
     if(seen<(q.bottom-q.top)/2){if((q.top+q.bottom)/2<c.top)up=true;else down=true;}}}}
  lbMarks.up.hidden=!up;lbMarks.down.hidden=!down;
 }
@@ -416,7 +575,7 @@ function statementRects(beat){
  const C=lb.on?leanClip():null,clip=rs=>!C?rs:rs.flatMap(q=>{const t=Math.max(q.top,C.top),b=Math.min(q.bottom,C.bottom);return b-t>=(q.bottom-q.top)/2?[{left:q.left,right:q.right,top:t,bottom:b}]:[];});
  // with the written box, the same for the written lines
  const W=wb.on?writtenClip():null,wclip=rs=>!W?rs:rs.flatMap(q=>{const t=Math.max(q.top,W.top),b=Math.min(q.bottom,W.bottom);return b-t>=(q.bottom-q.top)/2?[{left:q.left,right:q.right,top:t,bottom:b}]:[];});
- const lean=([x,y],pair,alone)=>{const r=document.createRange();r.setStart(leanText,x);r.setEnd(leanText,y);out.push(...tag(clip(mergeLines(rectsOf(r))),pair,alone,'l'));};
+ const lean=([x,y],pair,alone)=>{out.push(...tag(clip(mergeLines(leanRects(x,y))),pair,alone,'l'));};
  const written=(k,pair,alone)=>{
   const els=[...R.querySelectorAll('#written .wseg[data-k="'+k+'"], #written .wk-'+k)];
   for(const el of els)out.push(...tag(wclip(mergeLines(elRects(el).filter(r=>r.width>1&&r.height>1))),pair,alone,'w'));
@@ -519,10 +678,10 @@ function paint(){
 let fitTrack=null;
 function fitLean(){
  const pre=$('lean'),pane=Q('.lean-panel');if(!pre||!pane)return;
- pre.style.removeProperty('font-size');pre.style.removeProperty('line-height');
+ pre.style.removeProperty('font-size');pre.style.removeProperty('line-height');layLean();
  if(!SA||narrow()||!pane.getClientRects().length||lbActive())return;   // a Lean box keeps the text's size and scrolls instead
  let fs=parseFloat(getComputedStyle(pre).fontSize),lh=1.6;
- while(pane.scrollHeight>pane.clientHeight+1&&fs>11){fs=Math.max(11,fs-0.5);pre.style.fontSize=fs+'px';}
+ while(pane.scrollHeight>pane.clientHeight+1&&fs>11){fs=Math.max(11,fs-0.5);pre.style.fontSize=fs+'px';layLean();}
  while(pane.scrollHeight>pane.clientHeight+1&&lh>1.3){lh=Math.max(1.3,Math.round((lh-0.05)*100)/100);pre.style.lineHeight=String(lh);}
 }
 on(window,'resize',()=>{fitH=0;fitTrack=null;if(current){fitTrack=current.t.id;fitLean();}footHeight();paint();});on(document,'scroll',paint,true);
@@ -535,6 +694,7 @@ function relight(changed){
 }
 function observe(el,fn){if(!window.ResizeObserver)return;const o=new ResizeObserver(fn);o.observe(el);obs.push(o);}
 observe(frame,()=>{clearTimeout(relightTimer);paint();relightTimer=setTimeout(relight,150);});
+let leanW=0;observe(Q('.lean-panel'),()=>{const w=Q('.lean-panel').clientWidth;if(w===leanW)return;leanW=w;layLean();layDefs();paint();});   // the pane's width alone: a new layout changes its height
 observe(Q('.foot'),()=>{footHeight();paint();});if(!SA){observe(Q('.nr-left'),paint);if(O.left)observe(O.left.root,paint);observe(B,()=>{placeCaption();paint();});observe(Q('.nr-caption'),paint);queueMicrotask(placeCaption);}   // once narrow() is defined below
 // On a phone the caption is the controls' first line; on a wide screen it is the bar under the stage.
 function placeCaption(){const n=narrow(),c=$('caption');B.classList.toggle('narrow',n);
@@ -627,8 +787,11 @@ function definitions(names){
  const host=$('defs');host.textContent='';
  for(const n of names){const d=P.defs[n];
   const w=document.createElement('p');w.className='def-where';w.textContent=n+' · '+d.file+', line '+d.line;
-  const pre=document.createElement('pre');pre.className='def';pre.textContent=d.text;host.append(w,pre);}
+  const pre=document.createElement('pre');pre.className='def';pre.dataset.def=n;pre.textContent=d.text;host.append(w,pre);}
+ layDefs();
 }
+// The definition cards' Lean, laid out for their width as the statement's is.
+function layDefs(){for(const pre of R.querySelectorAll('#defs .def')){const d=P.defs[pre.dataset.def],n=d&&pre.getClientRects().length?columns(pre):0;if(n)layInto(pre,pre.firstChild,d.text,n);}}
 
 // The explainer's part of a beat: a state, an optional sweep of t or one column's angle, and what to light.
 async function driveBeat(q,mine){
